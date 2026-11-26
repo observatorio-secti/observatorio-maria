@@ -766,7 +766,7 @@ Uma chamada bem-sucedida a `search_researchers` SHALL criar o bloco `researchers
 
 #### Scenario: Cards na ordem do ranking
 - **WHEN** o ranking devolve três pesquisadores
-- **THEN** o bloco tem três cards na mesma ordem, com os dados de perfil e métricas de `show_researchers`
+- **THEN** o bloco tem três cards na mesma ordem, com referência oficial (`id`), fallback mínimo (`name`, `affiliations`) e `evidence`
 
 ### Requirement: Busca temática de pesquisadores pelo agente
 O prompt de regras SHALL orientar o modelo a usar `search_researchers` quando o usuário pede pesquisadores, especialistas ou grupos que trabalham com um tema, e a dizer na explicação que a ordem é por relevância do tema nos textos do currículo e das produções, com a data dos dados.
@@ -792,3 +792,18 @@ Quando o usuário pede uma ordem que o ranking não oferece (por Qualis, citaç�
 #### Scenario: Pedido por citações
 - **WHEN** o usuário pede "os especialistas em dengue mais citados"
 - **THEN** a resposta diz que a ordem é por relevância do tema e não por citações
+
+### Requirement: Contrato enxuto dos blocos de entidades e divisão de responsabilidades
+Nos blocos de entidades (`researchers`, `productions`, `graduate_programs` e `research_groups`), a Maria SHALL entregar a referência oficial (`id`), um fallback mínimo para renderização imediata e, no ranking de pesquisadores, `evidence`, cabendo ao frontend hidratar os detalhes completos nas APIs oficiais (`simcc-v2` e `ODA`). Gráficos (`chart`) e tabelas (`table`) SHALL ser usados apenas para respostas analíticas ou agregadas; para listar ou encontrar entidades, o modelo MUST priorizar o bloco de entidade correspondente em vez de `show_table` ou lista em Markdown.
+
+#### Scenario: Bloco de produções com 12 tipos e fallback mínimo
+- **WHEN** `show_productions` gera um bloco `productions`
+- **THEN** aceita os 12 tipos da `simcc-v2` (`article`, `book`, `book_chapter`, `patent`, `software`, `event`, `research_project`, `brand`, `guidance`, `report`, `magazine_text`, `event_work`) com fallback mínimo (`id`, `type`, `title`, `type_label`, `year`), mantendo `authors` e `details` opcionais para compatibilidade com histórico antigo
+
+#### Scenario: Bloco de pesquisadores enxuto
+- **WHEN** `show_researchers` ou `search_researchers` gera um bloco `researchers`
+- **THEN** cada item traz `id`, `name`, `affiliations` opcional e `evidence` opcional, mantendo campos legados (`metrics`, `abstract`, `photo_url`, `lattes_id`, `city`, `state`, `territory`, `graduation`, `openalex_id`, `orcid`) opcionais para leitura de histórico antigo
+
+#### Scenario: Blocos de programas de pós-graduação e grupos de pesquisa enxutos
+- **WHEN** `show_graduate_programs` ou `show_research_groups` gera um bloco
+- **THEN** `graduate_programs` traz `id`, `name`, `acronym` e `institution_label`, e `research_groups` traz `id` (UUID na base ODA dentro do recorte SIMCC), `name` e `institution_label`

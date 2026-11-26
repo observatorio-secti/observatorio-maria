@@ -1142,7 +1142,7 @@ class QueryRunner:
         block = {
             'type': 'researchers',
             'title': title,
-            'researchers': [c.model_dump() for c in cards],
+            'researchers': [c.model_dump(exclude_none=True) for c in cards],
             'total': len(cards),
             'truncated': result.truncated or len(cards) < len(raw_ids),
             'origin': result.origin,
@@ -1316,7 +1316,9 @@ class QueryRunner:
         block = {
             'type': 'researchers',
             'title': title,
-            'researchers': [card.model_dump() for card in cards],
+            'researchers': [
+                card.model_dump(exclude_none=True) for card in cards
+            ],
             'total': outcome.total,
             'truncated': False,
             'origin': result.origin,
@@ -1395,7 +1397,7 @@ class QueryRunner:
         block = {
             'type': 'productions',
             'title': title,
-            'productions': [c.model_dump() for c in cards],
+            'productions': [c.model_dump(exclude_none=True) for c in cards],
             'total': len(cards),
             'truncated': result.truncated or len(cards) < len(raw_ids),
             'origin': result.origin,
@@ -1448,7 +1450,7 @@ class QueryRunner:
         block = {
             'type': block_type,
             'title': title,
-            block_type: [c.model_dump() for c in cards],
+            block_type: [c.model_dump(exclude_none=True) for c in cards],
             'total': len(cards),
             'truncated': result.truncated or len(cards) < len(raw_ids),
             'origin': result.origin,
@@ -1552,9 +1554,9 @@ class QueryRunner:
                 coroutine=self.show_researchers,
                 name='show_researchers',
                 description=(
-                    'Gera cards ricos de pesquisadores a partir de um '
-                    'resultado prévio com id ou lattes_id. O servidor hidrata '
-                    'os dados completos automaticamente.'
+                    'Gera cards de pesquisadores a partir de um resultado '
+                    'prévio com id ou lattes_id. O servidor prepara o bloco '
+                    'com o identificador oficial e fallback mínimo.'
                 ),
                 args_schema=ShowResearchersInput,
             ),
@@ -1574,9 +1576,9 @@ class QueryRunner:
                 coroutine=self.show_productions,
                 name='show_productions',
                 description=(
-                    'Gera cards ricos de produções a partir de um resultado '
-                    'prévio com id ou canonical_id. O servidor hidrata os '
-                    'dados completos automaticamente.'
+                    'Gera cards de produções a partir de um resultado prévio '
+                    'com id ou canonical_id. O servidor prepara o bloco com o '
+                    'identificador oficial e fallback mínimo.'
                 ),
                 args_schema=ShowProductionsInput,
             ),
@@ -1584,9 +1586,10 @@ class QueryRunner:
                 coroutine=self.show_research_groups,
                 name='show_research_groups',
                 description=(
-                    'Gera cards ricos de grupos de pesquisa do ODA (recorte '
-                    'SIMCC) a partir de um resultado prévio com id, grupo_id '
-                    'ou dgp_id. O servidor hidrata os dados automaticamente.'
+                    'Gera cards de grupos de pesquisa do ODA (recorte SIMCC) '
+                    'a partir de um resultado prévio com id, grupo_id ou '
+                    'dgp_id. O servidor prepara o bloco com o identificador '
+                    'oficial e fallback mínimo.'
                 ),
                 args_schema=ShowResearchGroupsInput,
             ),
@@ -1594,9 +1597,10 @@ class QueryRunner:
                 coroutine=self.show_graduate_programs,
                 name='show_graduate_programs',
                 description=(
-                    'Gera cards ricos de programas de pós-graduação do Simcc '
-                    'a partir de um resultado prévio com graduate_program_id, '
-                    'id ou code. O servidor hidrata os dados automaticamente.'
+                    'Gera cards de programas de pós-graduação do Simcc a '
+                    'partir de um resultado prévio com graduate_program_id, '
+                    'id ou code. O servidor prepara o bloco com o '
+                    'identificador oficial e fallback mínimo.'
                 ),
                 args_schema=ShowGraduateProgramsInput,
             ),

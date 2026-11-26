@@ -547,3 +547,19 @@ def test_simcc_seed_exposes_foment_productivity_fellows():
         'category_level_code',
     } <= columns
     assert 'sequence_code' not in columns
+    assert 'produtividade' not in entities['researcher_production'].synonyms
+    assert 'não confundir com a fonte externa' in foment.description.lower()
+
+
+def test_fomento_seed_disambiguates_productivity_fellows():
+    document = load_catalog_file(Path('catalog/fomento.yaml'))
+    entities = {e.name: e for e in document.entities}
+
+    assert 'simcc.public.foment' in document.datasource.instructions
+    assert 'não contém bolsistas de produtividade' in (
+        document.datasource.instructions.lower()
+    )
+    assert 'simcc.public.foment' in entities['bolsas'].description
+    assert 'não inclui bolsistas de produtividade' in (
+        entities['pesquisadores'].description.lower()
+    )

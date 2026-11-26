@@ -158,6 +158,26 @@ def test_researchers_block_without_ranking_is_still_valid():
     })
     assert block.ranking is None
     assert block.researchers[0].evidence is None
+    assert block.researchers[0].metrics is None
+
+
+def test_researchers_block_accepts_legacy_persisted_fields():
+    block = ResearchersBlock.model_validate({
+        'type': 'researchers',
+        'researchers': [
+            {
+                'id': 'r-1',
+                'name': 'Ana',
+                'lattes_id': '1234',
+                'abstract': 'Resumo antigo',
+                'metrics': {'articles': 5, 'total_productions': 5},
+            }
+        ],
+        'total': 1,
+    })
+    assert block.researchers[0].lattes_id == '1234'
+    assert block.researchers[0].metrics is not None
+    assert block.researchers[0].metrics.articles == 5  # noqa: PLR2004
 
 
 def test_researchers_block_with_ranking_and_evidence():

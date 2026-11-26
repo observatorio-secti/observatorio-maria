@@ -506,7 +506,9 @@ const blockRenderers = {
         );
         sub.append(orcidLink);
       }
-      titleGroup.append(sub);
+      if (sub.children.length > 0) {
+        titleGroup.append(sub);
+      }
 
       const badges = el('div', { class: 'card-badges' });
       if (r.territory) {
@@ -596,6 +598,20 @@ const blockRenderers = {
   },
 
   productions(block) {
+    const PRODUCTION_TYPE_LABELS = {
+      article: 'Artigo em Periódico',
+      book: 'Livro',
+      book_chapter: 'Capítulo de Livro',
+      patent: 'Patente',
+      software: 'Software',
+      event: 'Participação em Evento',
+      research_project: 'Projeto de Pesquisa',
+      brand: 'Marca',
+      guidance: 'Orientação',
+      report: 'Relatório Técnico',
+      magazine_text: 'Texto em Jornal/Revista',
+      event_work: 'Trabalho em Evento',
+    };
     const node = el('div', { class: 'block block-productions' });
     node.append(el('h4', {}, block.title || 'Produções Científicas e Tecnológicas'));
 
@@ -610,7 +626,8 @@ const blockRenderers = {
       titleGroup.append(titleRow);
 
       const badges = el('div', { class: 'card-badges' });
-      badges.append(el('span', { class: 'badge badge-accent' }, p.type_label || p.type));
+      const typeLabel = p.type_label || PRODUCTION_TYPE_LABELS[p.type] || p.type;
+      badges.append(el('span', { class: 'badge badge-accent' }, typeLabel));
       if (p.year) {
         badges.append(el('span', { class: 'badge' }, String(p.year)));
       }
@@ -697,7 +714,7 @@ const blockRenderers = {
     ];
     const csvRows = (block.productions || []).map((p) => ({
       title: p.title,
-      type: p.type_label || p.type,
+      type: p.type_label || PRODUCTION_TYPE_LABELS[p.type] || p.type,
       year: p.year || '',
       authors: (p.authors || []).map((a) => a.name).join('; '),
       qualis: p.details?.qualis || '',
@@ -722,13 +739,15 @@ const blockRenderers = {
 
       if (g.dgp_id) {
         const sub = el('div', { class: 'card-subtitle' }, `DGP: ${g.dgp_id}`);
+        if (sub.children.length > 0) {
         titleGroup.append(sub);
+      }
       }
 
       const badges = el('div', { class: 'card-badges' });
       if (g.status) badges.append(el('span', { class: 'badge badge-accent' }, g.status));
       const inst = g.institution || {};
-      const instLabel = inst.institution_acronym || inst.institution_name;
+      const instLabel = g.institution_label || inst.institution_acronym || inst.institution_name;
       if (instLabel) {
         const label = inst.unit ? `${instLabel} · ${inst.unit}` : instLabel;
         badges.append(el('span', { class: 'badge' }, label));
@@ -824,7 +843,7 @@ const blockRenderers = {
       status: g.status || '',
       formation_year: g.formation_year || '',
       area: g.area || '',
-      institution: g.institution?.institution_acronym || g.institution?.institution_name || '',
+      institution: g.institution_label || g.institution?.institution_acronym || g.institution?.institution_name || '',
       location: [g.city, g.state].filter(Boolean).join(' - '),
       leaders: (g.leaders || []).map((l) => l.name).join('; '),
       members_count: g.metrics?.members_count || 0,
@@ -853,7 +872,7 @@ const blockRenderers = {
       if (p.level) badges.append(el('span', { class: 'badge badge-accent' }, p.level));
       if (p.rating) badges.append(el('span', { class: 'badge badge-qualis' }, `Nota CAPES ${p.rating}`));
       const inst = p.institution || {};
-      const instLabel = inst.institution_acronym || inst.institution_name;
+      const instLabel = p.institution_label || inst.institution_acronym || inst.institution_name;
       if (instLabel) badges.append(el('span', { class: 'badge' }, instLabel));
       if (p.modality) badges.append(el('span', { class: 'badge' }, p.modality));
       if (p.city || p.state) {
@@ -916,7 +935,7 @@ const blockRenderers = {
       modality: p.modality || '',
       area: p.area || '',
       basic_area: p.basic_area || '',
-      institution: p.institution?.institution_acronym || p.institution?.institution_name || '',
+      institution: p.institution_label || p.institution?.institution_acronym || p.institution?.institution_name || '',
       location: [p.city, p.state].filter(Boolean).join(' - '),
       researchers_count: p.metrics?.researchers_count || 0,
     }));
@@ -1314,27 +1333,9 @@ const SAMPLE_CONTENT = [
       {
         id: '1',
         name: 'Dra. Maria Santos Silva',
-        lattes_id: '1234567890123456',
-        abstract: 'Pesquisadora em Saúde Coletiva e Epidemiologia de Doenças Tropicais na Bahia.',
-        photo_url: 'http://servicosweb.cnpq.br/wsprest/sp/prest/padrao/obterFoto/1234567890123456',
-        city: 'Salvador',
-        state: 'BA',
-        territory: 'Metropolitano de Salvador',
-        graduation: 'Doutorado',
         affiliations: [
           { institution_name: 'Universidade Federal da Bahia', institution_acronym: 'UFBA', city_name: 'Salvador' }
         ],
-        metrics: {
-          articles: 42,
-          books: 3,
-          book_chapters: 12,
-          patents: 1,
-          software: 0,
-          brand: 0,
-          total_productions: 58,
-          h_index: 18,
-          citations: 820
-        },
         evidence: {
           total: 38,
           by_type: { ARTICLE: 30, PARTICIPATION_EVENT: 6, PATENT: 2 },
@@ -1371,26 +1372,23 @@ const SAMPLE_CONTENT = [
     productions: [
       {
         id: '101',
-        title: 'Epidemiologia e vigilância genômica do vírus Dengue no estado da Bahia',
         type: 'article',
+        title: 'Epidemiologia e vigilância genômica do vírus Dengue no estado da Bahia',
         type_label: 'Artigo em Periódico',
         year: 2024,
-        authors: [
-          { name: 'Maria Santos Silva', order: 1 },
-          { name: 'João Carlos Pereira', order: 2 }
-        ],
-        details: {
-          qualis: 'A1',
-          doi: '10.1016/j.bjid.2024.102345',
-          issn: '1413-8670',
-          magazine: 'The Brazilian Journal of Infectious Diseases'
-        }
+      },
+      {
+        id: '202',
+        type: 'research_project',
+        title: 'Vigilância integrada de arboviroses urbanas na Bahia',
+        type_label: 'Projeto de Pesquisa',
+        year: 2025,
       }
     ],
-    total: 1,
+    total: 2,
     origin: {
       sources: ['Produção científica (Simcc)'],
-      description: 'Artigos científicos recentes',
+      description: 'Produções científicas recentes',
       queried_at: '2026-11-06T10:00:00Z',
     }
   },
@@ -1400,30 +1398,8 @@ const SAMPLE_CONTENT = [
     research_groups: [
       {
         id: 'gp-1',
-        dgp_id: '0000123456',
         name: 'Núcleo de Estudos em Saúde Coletiva e Arboviroses',
-        status: 'certificado',
-        formation_year: 2016,
-        area: 'Saúde Coletiva',
-        repercussion: 'Desenvolve estudos epidemiológicos e de vigilância genômica em municípios baianos.',
-        city: 'Salvador',
-        state: 'BA',
-        institution: {
-          institution_id: 'inst-ufba',
-          institution_name: 'Universidade Federal da Bahia',
-          institution_acronym: 'UFBA',
-          unit: 'Instituto de Saúde Coletiva',
-          unit_uf: 'BA',
-        },
-        leaders: [
-          { name: 'Dra. Maria Santos Silva', lattes_id: '1234567890123456' },
-        ],
-        research_lines: [
-          'Epidemiologia das arboviroses',
-          'Vigilância genômica em saúde pública',
-        ],
-        sectors: ['Saúde humana'],
-        metrics: { members_count: 18, leaders_count: 1, lines_count: 2 },
+        institution_label: 'UFBA',
       }
     ],
     total: 1,
@@ -1439,22 +1415,9 @@ const SAMPLE_CONTENT = [
     graduate_programs: [
       {
         id: 'ppg-1',
-        code: '28001010001P0',
         name: 'Programa de Pós-Graduação em Saúde Coletiva',
         acronym: 'PPGSC',
-        area: 'Saúde Coletiva',
-        basic_area: 'Saúde Coletiva',
-        modality: 'Acadêmico',
-        level: 'Mestrado/Doutorado',
-        rating: '7',
-        city: 'Salvador',
-        state: 'BA',
-        institution: {
-          institution_id: 'inst-ufba',
-          institution_name: 'Universidade Federal da Bahia',
-          institution_acronym: 'UFBA',
-        },
-        metrics: { researchers_count: 42 },
+        institution_label: 'UFBA',
       }
     ],
     total: 1,

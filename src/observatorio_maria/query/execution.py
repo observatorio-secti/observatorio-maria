@@ -154,12 +154,9 @@ def result_from_block(
         row_values = [[row.get(key) for key in keys] for row in rows]
     elif block.get('type') == 'researchers':
         researchers = block.get('researchers') or []
-        keys = ['id', 'name', 'lattes_id']
-        types = {'id': 'string', 'name': 'string', 'lattes_id': 'string'}
-        row_values = [
-            [r.get('id'), r.get('name'), r.get('lattes_id')]
-            for r in researchers
-        ]
+        keys = ['id', 'name']
+        types = {'id': 'string', 'name': 'string'}
+        row_values = [[r.get('id'), r.get('name')] for r in researchers]
     elif block.get('type') == 'productions':
         productions = block.get('productions') or []
         keys = ['id', 'title', 'type', 'year']
@@ -175,47 +172,31 @@ def result_from_block(
         ]
     elif block.get('type') == 'research_groups':
         groups = block.get('research_groups') or []
-        keys = ['id', 'dgp_id', 'name', 'status', 'formation_year', 'area']
+        keys = ['id', 'name', 'institution_label']
         types = {
             'id': 'string',
-            'dgp_id': 'string',
             'name': 'string',
-            'status': 'string',
-            'formation_year': 'number',
-            'area': 'string',
+            'institution_label': 'string',
         }
         row_values = [
-            [
-                g.get('id'),
-                g.get('dgp_id'),
-                g.get('name'),
-                g.get('status'),
-                g.get('formation_year'),
-                g.get('area'),
-            ]
+            [g.get('id'), g.get('name'), g.get('institution_label')]
             for g in groups
         ]
     elif block.get('type') == 'graduate_programs':
         programs = block.get('graduate_programs') or []
-        keys = ['id', 'code', 'name', 'acronym', 'level', 'rating', 'area']
+        keys = ['id', 'name', 'acronym', 'institution_label']
         types = {
             'id': 'string',
-            'code': 'string',
             'name': 'string',
             'acronym': 'string',
-            'level': 'string',
-            'rating': 'string',
-            'area': 'string',
+            'institution_label': 'string',
         }
         row_values = [
             [
                 p.get('id'),
-                p.get('code'),
                 p.get('name'),
                 p.get('acronym'),
-                p.get('level'),
-                p.get('rating'),
-                p.get('area'),
+                p.get('institution_label'),
             ]
             for p in programs
         ]

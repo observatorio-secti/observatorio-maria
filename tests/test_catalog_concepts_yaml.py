@@ -187,3 +187,13 @@ async def test_repository_concepts_link_seeded_sources(session):
         for c in load_seed_file(Path('catalog/concepts.yaml')).concepts
     )
     assert report.linked == expected
+
+
+def test_researchers_policy_disambiguates_foment_from_fomento():
+    document = load_seed_file(Path('catalog/concepts.yaml'))
+    policy = next(c for c in document.concepts if c.id == 'pesquisadores')
+
+    assert 'simcc:public.foment' in policy.entities
+    assert 'nunca a fonte `fomento`' in policy.instructions
+    assert 'bolsistas cnpq' in policy.instructions.lower()
+    assert 'sem redirecionar para `fomento.bolsas`' in policy.instructions

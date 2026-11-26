@@ -30,6 +30,7 @@ datasource:
     - Alguns campos podem não estar preenchidos na origem, como nome, cidade e território do pesquisador e a subárea. Se uma consulta por eles vier vazia ou só com nulos, confira com COUNT(coluna) e diga ao usuário que o dado não está disponível na base, sem inventar.
     - O identificador Lattes em `pesquisadores.lattes` indica se o pesquisador está identificado no Simcc. Quando `lattes` for nulo, o pesquisador não está presente no Simcc. Ao responder sobre presença no Simcc ou dados relacionados (como artigos), considere essa distinção.
     - Artigos, livros, capítulos, patentes, softwares, participação em eventos e projetos do currículo dos pesquisadores estão na fonte `simcc`, ligada a esta pelo Lattes (`pesquisadores.lattes` = `researcher.lattes_id`). Para relacionar as duas, use a consulta entre fontes.
+    - Esta fonte contém apenas bolsas e bolsistas do módulo de fomento (ex.: FAPESB e cotas de iniciação científica, mestrado e doutorado). Ela NÃO contém bolsistas de produtividade (`PQ`, `DT`, CNPq/Lattes): para bolsistas de produtividade ou bolsas CNPq por nível (`1A`–`1D`, `2`, `A`–`C`, `SR`), consulte `simcc.public.foment` com `simcc.public.researcher` na fonte `simcc`, e não esta fonte.
   examples:
     - question: "Quantas bolsas estavam ativas em 1º de janeiro de 2025?"
       sql: >-
@@ -49,8 +50,11 @@ entities:
   - name: bolsas
     label: Bolsas
     description: >-
-      Cada bolsa concedida a um pesquisador num projeto, vinculada a uma
-      instituição. Um pesquisador não tem duas bolsas válidas no mesmo período.
+      Cada bolsa do módulo de fomento (ex.: FAPESB e cotas de iniciação
+      científica, mestrado e doutorado) concedida a um pesquisador num projeto,
+      vinculada a uma instituição. Um pesquisador não tem duas bolsas válidas
+      no mesmo período. Não inclui bolsas de produtividade PQ/DT do CNPq (que
+      ficam em `simcc.public.foment`).
     synonyms: [bolsa, fomento, auxílio, bolsista]
     columns:
       - name: id
@@ -96,7 +100,10 @@ entities:
 
   - name: pesquisadores
     label: Pesquisadores
-    description: Pesquisadores bolsistas, identificados pelo currículo Lattes.
+    description: >-
+      Pesquisadores bolsistas do módulo de fomento (cotas e bolsas estaduais),
+      identificados pelo currículo Lattes. Não inclui bolsistas de produtividade
+      PQ/DT do Simcc.
     synonyms: [pesquisador, bolsista, cientista]
     columns:
       - name: id

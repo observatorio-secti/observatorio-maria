@@ -46,17 +46,18 @@ concepts:
   - id: pesquisadores
     label: Pesquisadores
     description: >-
-      Pessoas que fazem pesquisa. No fomento, os bolsistas (sem nome, com o
-      Lattes quando identificado); no Simcc, os pesquisadores com currículo
-      Lattes (nome, ORCID e resumo); no ODA, os membros de grupos de pesquisa
-      SIMCC (nome e Lattes).
+      Pessoas que fazem pesquisa. No fomento, os bolsistas do módulo de fomento
+      (sem nome, com o Lattes quando identificado); no Simcc, os pesquisadores
+      com currículo Lattes (`researcher`) e os bolsistas de produtividade do
+      CNPq (`foment`); no ODA, os membros de grupos de pesquisa SIMCC (nome e
+      Lattes).
     synonyms: [pesquisador, bolsista, docente]
     instructions: |
-      - Fomento: bolsistas, isto é, pessoas que receberam bolsa na base do módulo de fomento. Use para perguntas genéricas sobre bolsistas e bolsas estaduais/FAPESB.
-      - Simcc: pesquisadores com currículo Lattes na plataforma. Use para nomes, ORCID, currículo, produção e também para **bolsistas de produtividade** (PQ, DT, CNPq/Lattes), que ficam na tabela `simcc:public.foment` (sem datas de vigência).
+      - Fomento: bolsistas, isto é, pessoas que receberam bolsa na base do módulo de fomento (bolsas estaduais/FAPESB e cotas de iniciação científica, mestrado e doutorado, com datas de início e término). Use para perguntas genéricas sobre bolsistas e bolsas estaduais/FAPESB ou cotas de pós-graduação.
+      - Simcc: pesquisadores com currículo Lattes na plataforma (`researcher`) para nomes, ORCID, currículo e produção, e também **bolsistas de produtividade** e fomento declarados no Lattes (`simcc:public.foment`, modalidades `PQ` e `DT` do CNPq, níveis `1A`–`1D`, `2`, `A`–`C`, `SR`), que são retrato atual sem datas de vigência.
       - ODA: membros e líderes de grupos de pesquisa do recorte SIMCC (`pesquisador` e `membro_grupo`).
-      - Desambiguação de bolsistas: quando a pergunta falar em "bolsista de produtividade", "bolsa de produtividade", "PQ" ou "DT", consulte `simcc:public.foment` junto com `simcc:public.researcher` (e não a fonte `fomento`).
-      - Pergunta genérica, como "quantos pesquisadores existem?": responda pelo fomento, diga que o número é de bolsistas do fomento e mencione numa frase quantos pesquisadores com currículo há no Simcc ou que esse número pode ser consultado.
+      - Desambiguação de bolsistas: quando a pergunta falar em "bolsista de produtividade", "bolsa de produtividade", "produtividade em pesquisa", "PQ", "DT", "bolsistas CNPq", "bolsistas do Simcc" ou níveis de produtividade (`1A`, `1B`, `1C`, `1D`, `2`, `SR`), consulte `simcc:public.foment` junto com `simcc:public.researcher` (e nunca a fonte `fomento`). Se a pergunta pedir vigência ou bolsistas de produtividade ativos em determinado período, explique que `simcc:public.foment` não possui datas de início ou término, sem redirecionar para `fomento.bolsas`.
+      - Pergunta genérica, como "quantos pesquisadores existem?" ou "quantos bolsistas existem?": responda pelo fomento, diga explicitamente que o número é de bolsistas do módulo de fomento (cotas/bolsas estaduais) e mencione numa frase que o Simcc tem os pesquisadores com currículo Lattes e os bolsistas de produtividade (`PQ`/`DT`) do CNPq, que podem ser consultados à parte.
       - As ligações entre fontes usam o Lattes (`fomento:pesquisadores.lattes` = `simcc:researcher.lattes_id` e `oda:pesquisador.lattes_id` = `simcc:researcher.lattes_id`). Nunca some as contagens entre fontes.
       - Produção durante a bolsa: só quando a pergunta pedir esse período, use a consulta entre fontes com `bp.year_ >= EXTRACT(YEAR FROM b.quando_iniciou) AND (b.quando_terminou IS NULL OR bp.year_ <= EXTRACT(YEAR FROM b.quando_terminou))`, porque a bolsa sem término não tem limite final. Aplique o filtro de status das bolsas e `bp.type = 'ARTICLE'` quando a pergunta for sobre artigos.
       - As tabelas base têm uma linha por autor: conte produções com `COUNT(DISTINCT COALESCE(NULLIF(bp.doi, ''), LOWER(bp.title) || '-' || CAST(bp.year_ AS TEXT)))`, sem repetir coautores.
@@ -65,6 +66,7 @@ concepts:
     entities:
       - fomento:public.pesquisadores
       - simcc:public.researcher
+      - simcc:public.foment
       - oda:public.pesquisador
 
 # Colunas equivalentes em duas fontes. Consultas entre fontes só juntam por

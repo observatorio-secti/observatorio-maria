@@ -561,3 +561,10 @@ O CSV baixado de um bloco `researchers` com `evidence` SHALL incluir o total de 
 #### Scenario: CSV do ranking
 - **WHEN** o usuário baixa o CSV de um ranking
 - **THEN** cada linha tem a coluna com o total de produções sobre o tema
+
+### Requirement: Renderização do contrato enxuto de entidades na demo
+A página SHALL renderizar os blocos `researchers`, `productions` (os 12 tipos da `simcc-v2`), `graduate_programs` (`name`, `acronym`, `institution_label`) e `research_groups` (`name`, `institution_label`) conforme o contrato enxuto de fallback, mantendo leitura opcional de campos legados em mensagens antigas e exibindo exemplos enxutos na aba de contrato de blocos.
+
+#### Scenario: Exemplos enxutos na aba de contrato
+- **WHEN** o usuário abre a aba de contrato de blocos
+- **THEN** os exemplos de `researchers`, `productions`, `research_groups` e `graduate_programs` exibem o contrato enxuto de fallback (com `ranking` e `evidence` em `researchers`) ao lado do JSON correspondente

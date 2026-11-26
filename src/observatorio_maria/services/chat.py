@@ -231,7 +231,7 @@ def summarize_researchers(
     name_str = ', '.join(filter(None, names[:MAX_SUMMARY_RESEARCHER_NAMES]))
     if len(names) > MAX_SUMMARY_RESEARCHER_NAMES:
         name_str += f' e mais {len(names) - MAX_SUMMARY_RESEARCHER_NAMES}'
-    keys = ['id', 'name', 'lattes_id']
+    keys = ['id', 'name']
     reference = _history_reference(result_id, keys) if result_id else ''
     return (
         f'[Pesquisadores: {title} | {reference}Amostra: {name_str} | '
@@ -267,7 +267,7 @@ def summarize_research_groups(
     name_str = ', '.join(filter(None, names[:MAX_SUMMARY_CARD_NAMES]))
     if len(names) > MAX_SUMMARY_CARD_NAMES:
         name_str += f' e mais {len(names) - MAX_SUMMARY_CARD_NAMES}'
-    keys = ['id', 'dgp_id', 'name', 'status', 'formation_year', 'area']
+    keys = ['id', 'name', 'institution_label']
     reference = _history_reference(result_id, keys) if result_id else ''
     return (
         f'[Grupos de pesquisa: {title} | {reference}Amostra: {name_str} | '
@@ -285,7 +285,7 @@ def summarize_graduate_programs(
     name_str = ', '.join(filter(None, names[:MAX_SUMMARY_CARD_NAMES]))
     if len(names) > MAX_SUMMARY_CARD_NAMES:
         name_str += f' e mais {len(names) - MAX_SUMMARY_CARD_NAMES}'
-    keys = ['id', 'code', 'name', 'acronym', 'level', 'rating', 'area']
+    keys = ['id', 'name', 'acronym', 'institution_label']
     reference = _history_reference(result_id, keys) if result_id else ''
     return (
         f'[Programas de pós-graduação: {title} | {reference}'

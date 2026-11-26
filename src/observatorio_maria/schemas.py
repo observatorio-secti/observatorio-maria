@@ -267,6 +267,9 @@ class ResearcherEvidence(BaseModel):
 class ResearcherCard(BaseModel):
     id: str
     name: str
+    affiliations: list[ResearcherAffiliation] = Field(default_factory=list)
+    evidence: ResearcherEvidence | None = None
+    # Campos legados/depreciados mantidos para leitura de histórico
     lattes_id: str | None = None
     abstract: str | None = None
     photo_url: str | None = None
@@ -276,9 +279,7 @@ class ResearcherCard(BaseModel):
     graduation: str | None = None
     openalex_id: str | None = None
     orcid: str | None = None
-    affiliations: list[ResearcherAffiliation] = Field(default_factory=list)
-    metrics: ResearcherMetrics = Field(default_factory=ResearcherMetrics)
-    evidence: ResearcherEvidence | None = None
+    metrics: ResearcherMetrics | None = None
 
 
 class RankingInfo(BaseModel):
@@ -333,12 +334,24 @@ class ProductionCard(BaseModel):
     id: str
     title: str
     type: Literal[
-        'article', 'book', 'book_chapter', 'patent', 'software', 'event'
+        'article',
+        'book',
+        'book_chapter',
+        'patent',
+        'software',
+        'event',
+        'research_project',
+        'brand',
+        'guidance',
+        'report',
+        'magazine_text',
+        'event_work',
     ]
     type_label: str
     year: int | None = None
-    authors: list[ProductionAuthor] = Field(default_factory=list)
-    details: ProductionDetails = Field(default_factory=ProductionDetails)
+    # Campos legados/depreciados mantidos para leitura de histórico
+    authors: list[ProductionAuthor] | None = None
+    details: ProductionDetails | None = None
 
 
 class ProductionsBlock(BaseModel):
@@ -353,40 +366,10 @@ class ProductionsBlock(BaseModel):
     origin: BlockOrigin | None = None
 
 
-class ResearchGroupInstitution(BaseModel):
-    institution_id: str | None = None
-    institution_name: str | None = None
-    institution_acronym: str | None = None
-    unit: str | None = None
-    unit_uf: str | None = None
-
-
-class ResearchGroupLeader(BaseModel):
-    name: str
-    lattes_id: str | None = None
-
-
-class ResearchGroupMetrics(BaseModel):
-    members_count: int = 0
-    leaders_count: int = 0
-    lines_count: int = 0
-
-
 class ResearchGroupCard(BaseModel):
     id: str
-    dgp_id: str | None = None
     name: str
-    status: str | None = None
-    formation_year: int | None = None
-    area: str | None = None
-    repercussion: str | None = None
-    city: str | None = None
-    state: str | None = None
-    institution: ResearchGroupInstitution | None = None
-    leaders: list[ResearchGroupLeader] = Field(default_factory=list)
-    research_lines: list[str] = Field(default_factory=list)
-    sectors: list[str] = Field(default_factory=list)
-    metrics: ResearchGroupMetrics = Field(default_factory=ResearchGroupMetrics)
+    institution_label: str | None = None
 
 
 class ResearchGroupsBlock(BaseModel):
@@ -401,32 +384,11 @@ class ResearchGroupsBlock(BaseModel):
     origin: BlockOrigin | None = None
 
 
-class GraduateProgramInstitution(BaseModel):
-    institution_id: str | None = None
-    institution_name: str | None = None
-    institution_acronym: str | None = None
-
-
-class GraduateProgramMetrics(BaseModel):
-    researchers_count: int = 0
-
-
 class GraduateProgramCard(BaseModel):
     id: str
-    code: str | None = None
     name: str
     acronym: str | None = None
-    area: str | None = None
-    basic_area: str | None = None
-    modality: str | None = None
-    level: str | None = None
-    rating: str | None = None
-    city: str | None = None
-    state: str | None = None
-    institution: GraduateProgramInstitution | None = None
-    metrics: GraduateProgramMetrics = Field(
-        default_factory=GraduateProgramMetrics
-    )
+    institution_label: str | None = None
 
 
 class GraduateProgramsBlock(BaseModel):

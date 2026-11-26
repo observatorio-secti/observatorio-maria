@@ -33,13 +33,13 @@ datasource:
     - `identity_territory` pode não estar preenchida. Se uma consulta por ela vier vazia ou só com nulos, confira com `COUNT(identity_territory)` e diga ao usuário que o dado não está disponível na base. Nunca infira o território por cidade, instituição ou conhecimento próprio.
     - `researcher_production` tem as contagens de produção de cada pesquisador, prontas para rankings.
     - Ligação com o fomento: `researcher.lattes_id` é o mesmo identificador de `pesquisadores.lattes` na fonte `fomento`. Para relacionar as duas fontes, use a consulta entre fontes, e não listas de Lattes copiadas de outra consulta.
-    - Bolsistas de produtividade (PQ, DT, CNPq/Lattes): ficam na tabela `foment`, ligada a `researcher` por `researcher_id`. Um pesquisador pode ter mais de um registro em `foment`, portanto conte bolsistas com `COUNT(DISTINCT f.researcher_id)`. A tabela `foment` não possui datas de início ou término (é o retrato atual do currículo Lattes importado no Simcc): nunca invente filtro de vigência sobre `foment`.
+    - Bolsistas de produtividade (PQ, DT, CNPq/Lattes): ficam na tabela `foment`, ligada a `researcher` por `researcher_id` (não confundir com a fonte externa `fomento`, que guarda bolsas estaduais/FAPESB e cotas de IC, mestrado e doutorado). Um pesquisador pode ter mais de um registro em `foment`, portanto conte bolsistas com `COUNT(DISTINCT f.researcher_id)`. A tabela `foment` não possui datas de início ou término (é o retrato atual do currículo Lattes importado no Simcc): nunca invente filtro de vigência sobre `foment` — se pedirem vigência ou bolsistas de produtividade ativos em um período, explique essa limitação em vez de consultar a fonte `fomento`.
     - Produção de bolsistas de produtividade: junte `foment` com `researcher` e `researcher_production` (para totais individuais ou rankings) ou com as tabelas base (`bibliographic_production`, `patent`, `software` etc.), usando `COUNT(DISTINCT ...)` ao agregar produções entre vários bolsistas para não repetir coautores. Para filtrar por tema entre bolsistas de produtividade, use `query_data` com `MATCH_TEXT` em `researcher.abstract` ou no título da produção, pois `search_researchers` não filtra por `foment`.
-    - Para apresentar listas de pesquisadores, inclua `r.id` ou `r.lattes_id` na consulta e use sempre a ferramenta `show_researchers` em vez de tabela.
-    - Para apresentar listas de produções científicas/tecnológicas, inclua `id` ou `canonical_id` na consulta e use sempre a ferramenta `show_productions` em vez de tabela.
-    - Para apresentar listas de programas de pós-graduação, inclua `graduate_program_id` ou `code` na consulta e use sempre a ferramenta `show_graduate_programs` em vez de tabela.
+    - Para apresentar listas de pesquisadores, inclua `r.id` ou `r.lattes_id` na consulta e use sempre a ferramenta `show_researchers` (ou `search_researchers` em buscas temáticas) em vez de `show_table` ou lista em Markdown.
+    - Para apresentar listas de produções científicas/tecnológicas, inclua `id` ou `canonical_id` na consulta e use sempre a ferramenta `show_productions` em vez de `show_table` ou lista em Markdown.
+    - Para apresentar listas de programas de pós-graduação, inclua `graduate_program_id` na consulta e use sempre a ferramenta `show_graduate_programs` em vez de `show_table` ou lista em Markdown.
     - Buscas temáticas de pesquisadores: para saber quem pesquisa ou produz sobre um tema (ex.: dengue, inteligência artificial), use a ferramenta `search_researchers`, e não `query_data`. Ela ordena os pesquisadores por relevância do tema no resumo do currículo e nas produções (o mesmo critério da busca do Simcc), mostra as evidências e já cria os cards.
-    - Programas de pós-graduação (`graduate_program` e `graduate_program_researcher`): se um pesquisador existe em `graduate_program_researcher`, ele faz parte do programa atualmente (não use filtro temporal ou de ano para o vínculo). Como a tabela pode repetir o mesmo `(graduate_program_id, researcher_id)` por legado de schema, sempre conte docentes com `COUNT(DISTINCT researcher_id)` e, ao cruzar com produções, deduplica primeiro em uma CTE (`SELECT DISTINCT graduate_program_id, researcher_id FROM public.graduate_program_researcher`).
+    - Programas de pós-graduação (`graduate_program` e `graduate_program_researcher`): se um pesquisador existe em `graduate_program_researcher`, ele faz parte do programa atualmente (não use filtro temporal ou de ano para o vínculo). O Simcc registra os docentes vinculados aos programas, mas não bolsas de alunos de pós-graduação (cujas bolsas de cotas ficam na fonte `fomento`). Como a tabela pode repetir o mesmo `(graduate_program_id, researcher_id)` por legado de schema, sempre conte docentes com `COUNT(DISTINCT researcher_id)` e, ao cruzar com produções, deduplica primeiro em uma CTE (`SELECT DISTINCT graduate_program_id, researcher_id FROM public.graduate_program_researcher`).
     - Produção de um programa de pós-graduação: as views `mv_canonical_*` não permitem filtrar por programa no SQL; parta de `graduate_program` e da CTE distinta de `graduate_program_researcher` para as tabelas base (`bibliographic_production`, `patent`, `software`, `participation_events`, `research_project`), deduplicando coautores do mesmo programa (em `bibliographic_production`, conte com `COUNT(DISTINCT COALESCE(NULLIF(bp.doi, ''), LOWER(bp.title) || '-' || CAST(bp.year_ AS TEXT)))`). Para comparar o total individual de cada docente do programa, use `researcher_production`.
   examples:
     - question: "Quantos artigos foram publicados por ano a partir de 2020?"
@@ -222,8 +222,11 @@ entities:
 
   - name: researcher_production
     label: Contagens de produção por pesquisador
-    description: Totais de produção de cada pesquisador, calculados pelo Simcc.
-    synonyms: [ranking, produtividade]
+    description: >-
+      Totais de produção científica e tecnológica de cada pesquisador,
+      calculados pelo Simcc (para rankings por volume de obras; para bolsistas
+      de produtividade PQ/DT, consulte `foment`).
+    synonyms: [ranking, volume de produção, contagem de produções]
     columns:
       - name: researcher_id
         description: Pesquisador.
@@ -462,9 +465,11 @@ entities:
     label: Bolsistas de produtividade e fomento (Lattes)
     description: >-
       Bolsas de produtividade e auxílios de fomento declarados no currículo
-      Lattes dos pesquisadores (como PQ e DT do CNPq). Retrato atual do
-      currículo importado no Simcc, sem datas de início ou término.
-    synonyms: [bolsista de produtividade, bolsistas de produtividade, bolsa de produtividade, PQ, DT, produtividade em pesquisa, fomento CNPq]
+      Lattes dos pesquisadores (como PQ e DT do CNPq, níveis 1A–1D, 2, A–C,
+      SR). Retrato atual do currículo importado no Simcc, sem datas de início
+      ou término. Não confundir com a fonte externa `fomento` (bolsas
+      estaduais/FAPESB e cotas).
+    synonyms: [bolsista de produtividade, bolsistas de produtividade, bolsa de produtividade, bolsista CNPq, produtividade CNPq, PQ, DT, produtividade em pesquisa, fomento CNPq]
     columns:
       - name: id
         description: Identificador interno.

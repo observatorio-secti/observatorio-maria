@@ -23,6 +23,11 @@ from observatorio_maria.query.execution import (
     result_from_block,
 )
 from observatorio_maria.query.tool import QueryRunner
+from observatorio_maria.schemas import (
+    GraduateProgramsBlock,
+    ProductionsBlock,
+    ResearchGroupsBlock,
+)
 from observatorio_maria.services.chat import (
     ChatService,
     blocks_to_text,
@@ -218,27 +223,23 @@ async def test_hydrate_researchers_full(simcc_full_db):
     c1 = cards[0]
     assert c1.id == 'r-001'
     assert c1.name == 'Dra. Maria Bahia'
-    assert c1.lattes_id == '1111222233334444'
-    assert '[CPF MASCARADO]' in c1.abstract
-    assert '123.456.789-00' not in c1.abstract
-    assert c1.orcid == '0000-0001-2345-6789'
-    assert c1.city == 'Salvador'
-    assert c1.state == 'BA'
-    assert c1.territory == 'Metropolitano de Salvador'
     assert len(c1.affiliations) == 1
     assert c1.affiliations[0].institution_acronym == 'UFBA'
-    assert c1.metrics.articles == 25  # noqa: PLR2004
-    assert c1.metrics.books == 2  # noqa: PLR2004
-    assert c1.metrics.total_productions == 32  # noqa: PLR2004 (25+4+2+1)
-    assert c1.metrics.h_index == 14  # noqa: PLR2004
-    assert c1.metrics.citations == 650  # noqa: PLR2004
-    assert c1.openalex_id == 'https://openalex.org/A123'
+    assert c1.lattes_id is None
+    assert c1.abstract is None
+    assert c1.metrics is None
+    assert c1.orcid is None
+    assert c1.city is None
+    assert c1.state is None
+    assert c1.territory is None
+    assert c1.openalex_id is None
+    assert c1.photo_url is None
+    assert c1.graduation is None
 
     c2 = cards[1]
     assert c2.id == 'r-002'
-    assert c2.territory == 'Portal do Sertão'
-    assert c2.metrics.software == 3  # noqa: PLR2004
-    assert c2.metrics.patents == 2  # noqa: PLR2004
+    assert c2.name == 'Dr. João do Sertão'
+    assert len(c2.affiliations) == 1
 
     await engine.dispose()
 
@@ -260,7 +261,8 @@ async def test_hydrate_researchers_minimal_fallback(tmp_path):
     assert len(cards) == 1
     assert cards[0].id == 'r-min'
     assert cards[0].name == 'Pesquisador Mínimo'
-    assert cards[0].metrics.articles == 0
+    assert cards[0].affiliations == []
+    assert cards[0].metrics is None
     await engine.dispose()
 
 
@@ -302,21 +304,21 @@ async def test_hydrate_productions_full(simcc_full_db):
     # 1. Artigo
     art = cards[0]
     assert art.id == 'bp-1'
+    assert art.title == 'Estudo Dengue'
     assert art.type == 'article'
     assert art.type_label == 'Artigo em Periódico'
     assert art.year == 2024  # noqa: PLR2004
-    assert art.details.qualis == 'A1'
-    assert art.details.doi == '10.1000/182'
-    assert art.details.magazine == 'Revista de Saúde Coletiva'
-    assert len(art.authors) == 2  # noqa: PLR2004
-    assert art.authors[0].name == 'BAHIA, M.'
+    assert art.authors is None
+    assert art.details is None
 
     # 2. Livro
     bk = cards[1]
     assert bk.id == 'bp-2'
     assert bk.type == 'book'
     assert bk.type_label == 'Livro'
-    assert bk.details.isbn == '978-85-12345-67-8'
+    assert bk.year == 2023  # noqa: PLR2004
+    assert bk.authors is None
+    assert bk.details is None
 
     # 3. Patente
     pat = cards[2]
@@ -324,7 +326,8 @@ async def test_hydrate_productions_full(simcc_full_db):
     assert pat.type == 'patent'
     assert pat.type_label == 'Patente'
     assert pat.year == 2024  # noqa: PLR2004
-    assert pat.details.grant_date == '2024-06-20'
+    assert pat.authors is None
+    assert pat.details is None
 
     # 4. Software
     sft = cards[3]
@@ -338,8 +341,62 @@ async def test_hydrate_productions_full(simcc_full_db):
     assert ev.id == 'ev-1'
     assert ev.type == 'event'
     assert ev.type_label == 'Participação em Evento'
-    assert ev.details.event_name == 'Congresso Brasileiro'
+    assert ev.year == 2024  # noqa: PLR2004
 
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_hydrate_productions_projects_brands_and_12_types(tmp_path):
+    db_file = tmp_path / 'simcc_prods_v2.db'
+    with sqlite3.connect(db_file) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE bibliographic_production (
+                id TEXT PRIMARY KEY,
+                type TEXT,
+                title TEXT,
+                year_ INTEGER
+            );
+            INSERT INTO bibliographic_production VALUES
+                ('bp-ch', 'BOOK_CHAPTER', 'Capítulo A', 2022),
+                ('bp-ew', 'WORK_IN_EVENT', 'Trabalho Evento', 2023),
+                ('bp-mg', 'TEXT_IN_MAGAZINE', 'Texto Revista', 2021),
+                ('bp-rp', 'REPORT', 'Relatório Técnico', 2024),
+                ('bp-gd', 'GUIDANCE', 'Orientação Mestrado', 2025);
+
+            CREATE TABLE research_project (
+                id TEXT PRIMARY KEY,
+                project_name TEXT,
+                start_year INTEGER
+            );
+            INSERT INTO research_project VALUES
+                ('rp-1', 'Projeto Genômica Bahia', 2023);
+
+            CREATE TABLE brand (
+                id TEXT PRIMARY KEY,
+                title TEXT,
+                year INTEGER
+            );
+            INSERT INTO brand VALUES
+                ('br-1', 'Marca Observatório', 2024);
+            """
+        )
+    engine = create_async_engine(f'sqlite+aiosqlite:///{db_file}')
+    cards = await hydrate_productions(
+        engine,
+        'main',
+        ['bp-ch', 'bp-ew', 'bp-mg', 'bp-rp', 'bp-gd', 'rp-1', 'br-1'],
+    )
+    assert [(c.id, c.type, c.year) for c in cards] == [
+        ('bp-ch', 'book_chapter', 2022),
+        ('bp-ew', 'event_work', 2023),
+        ('bp-mg', 'magazine_text', 2021),
+        ('bp-rp', 'report', 2024),
+        ('bp-gd', 'guidance', 2025),
+        ('rp-1', 'research_project', 2023),
+        ('br-1', 'brand', 2024),
+    ]
     await engine.dispose()
 
 
@@ -352,26 +409,33 @@ async def test_hydrate_productions_canonical_view_fallback(tmp_path):
             CREATE TABLE mv_canonical_articles (
                 canonical_id TEXT PRIMARY KEY,
                 title TEXT,
-                year INTEGER,
-                doi TEXT,
-                qualis TEXT,
-                magazine_name TEXT,
-                issn TEXT
+                year INTEGER
             );
             INSERT INTO mv_canonical_articles VALUES (
-                'can-1', 'Artigo Canônico', 2025, '10.123/art', 'A2',
-                'Revista Canônica', '1234-5678'
+                'can-1', 'Artigo Canônico', 2025
+            );
+            CREATE TABLE mv_canonical_research_projects (
+                canonical_id TEXT PRIMARY KEY,
+                title TEXT,
+                start_year INTEGER
+            );
+            INSERT INTO mv_canonical_research_projects VALUES (
+                'can-rp-1', 'Projeto Canônico', 2024
             );
             """
         )
     engine = create_async_engine(f'sqlite+aiosqlite:///{db_file}')
-    cards = await hydrate_productions(engine, 'main', ['can-1'])
-    assert len(cards) == 1
+    cards = await hydrate_productions(engine, 'main', ['can-1', 'can-rp-1'])
+    assert len(cards) == 2  # noqa: PLR2004
     assert cards[0].id == 'can-1'
     assert cards[0].title == 'Artigo Canônico'
     assert cards[0].type == 'article'
-    assert cards[0].details.qualis == 'A2'
-    assert cards[0].details.magazine == 'Revista Canônica'
+    assert cards[0].year == 2025  # noqa: PLR2004
+    assert cards[0].authors is None
+    assert cards[0].details is None
+    assert cards[1].id == 'can-rp-1'
+    assert cards[1].type == 'research_project'
+    assert cards[1].year == 2024  # noqa: PLR2004
     await engine.dispose()
 
 
@@ -527,17 +591,17 @@ def test_result_from_block_for_cards():
     r_block = {
         'type': 'researchers',
         'researchers': [
-            {'id': 'r-1', 'name': 'Pesquisador Um', 'lattes_id': '123'},
-            {'id': 'r-2', 'name': 'Pesquisador Dois', 'lattes_id': '456'},
+            {'id': 'r-1', 'name': 'Pesquisador Um'},
+            {'id': 'r-2', 'name': 'Pesquisador Dois'},
         ],
         'origin': {'sources': ['Simcc']},
     }
     q_r = result_from_block(r_block, 'h1')
     assert isinstance(q_r, QueryResult)
     assert q_r.result_id == 'h1'
-    assert q_r.columns == ['id', 'name', 'lattes_id']
+    assert q_r.columns == ['id', 'name']
     assert len(q_r.rows) == 2  # noqa: PLR2004
-    assert q_r.rows[0] == ['r-1', 'Pesquisador Um', '123']
+    assert q_r.rows[0] == ['r-1', 'Pesquisador Um']
 
     p_block = {
         'type': 'productions',
@@ -562,11 +626,8 @@ def test_result_from_block_for_cards():
         'research_groups': [
             {
                 'id': 'gp-1',
-                'dgp_id': '123456',
                 'name': 'Grupo A',
-                'status': 'certificado',
-                'formation_year': 2018,
-                'area': 'Saúde Coletiva',
+                'institution_label': 'UFBA',
             }
         ],
         'origin': {'sources': ['ODA']},
@@ -574,34 +635,17 @@ def test_result_from_block_for_cards():
     q_rg = result_from_block(rg_block, 'h3')
     assert isinstance(q_rg, QueryResult)
     assert q_rg.result_id == 'h3'
-    assert q_rg.columns == [
-        'id',
-        'dgp_id',
-        'name',
-        'status',
-        'formation_year',
-        'area',
-    ]
-    assert q_rg.rows[0] == [
-        'gp-1',
-        '123456',
-        'Grupo A',
-        'certificado',
-        2018,
-        'Saúde Coletiva',
-    ]
+    assert q_rg.columns == ['id', 'name', 'institution_label']
+    assert q_rg.rows[0] == ['gp-1', 'Grupo A', 'UFBA']
 
     gp_block = {
         'type': 'graduate_programs',
         'graduate_programs': [
             {
                 'id': 'ppg-1',
-                'code': '28001010001P0',
                 'name': 'PPG Saúde',
                 'acronym': 'PPGSC',
-                'level': 'Doutorado',
-                'rating': '6',
-                'area': 'Saúde Coletiva',
+                'institution_label': 'UFBA',
             }
         ],
         'origin': {'sources': ['Simcc']},
@@ -609,24 +653,8 @@ def test_result_from_block_for_cards():
     q_gp = result_from_block(gp_block, 'h4')
     assert isinstance(q_gp, QueryResult)
     assert q_gp.result_id == 'h4'
-    assert q_gp.columns == [
-        'id',
-        'code',
-        'name',
-        'acronym',
-        'level',
-        'rating',
-        'area',
-    ]
-    assert q_gp.rows[0] == [
-        'ppg-1',
-        '28001010001P0',
-        'PPG Saúde',
-        'PPGSC',
-        'Doutorado',
-        '6',
-        'Saúde Coletiva',
-    ]
+    assert q_gp.columns == ['id', 'name', 'acronym', 'institution_label']
+    assert q_gp.rows[0] == ['ppg-1', 'PPG Saúde', 'PPGSC', 'UFBA']
 
 
 @pytest.fixture
@@ -754,22 +782,11 @@ async def test_hydrate_research_groups_respects_simcc_scope(oda_full_db):
     assert [c.id for c in cards] == ['g-1', 'g-2', 'g-3']
 
     g1 = cards[0]
-    assert g1.dgp_id == '111001'
+    assert g1.id == 'g-1'
     assert g1.name == 'Núcleo Saúde Bahia'
-    assert g1.status == 'certificado'
-    assert g1.formation_year == 2015  # noqa: PLR2004
-    assert '[CPF MASCARADO]' in g1.repercussion
-    assert g1.institution is not None
-    assert g1.institution.institution_acronym == 'UFBA'
-    assert g1.institution.unit == 'Instituto de Saúde Coletiva'
-    assert len(g1.leaders) == 1
-    assert g1.leaders[0].name == 'Profa. Ana Líder'
-    assert g1.leaders[0].lattes_id == '1000100010001000'
-    assert g1.research_lines == ['Epidemiologia', 'Vigilância Genômica']
-    assert g1.sectors == ['Saúde humana']
-    assert g1.metrics.members_count == 2  # noqa: PLR2004
-    assert g1.metrics.leaders_count == 1
-    assert g1.metrics.lines_count == 2  # noqa: PLR2004
+    assert g1.institution_label == 'UFBA'
+    assert cards[1].institution_label == 'IFBA - Conquista'
+    assert cards[2].institution_label == 'FIOCRUZ'
 
     await engine.dispose()
 
@@ -826,17 +843,14 @@ async def test_hydrate_graduate_programs_full_and_dedup(simcc_full_db):
 
     p1 = cards[0]
     assert p1.id == 'ppg-1'
-    assert p1.code == '28001010001P0'
+    assert p1.name == 'Programa de Pós-Graduação em Saúde Coletiva'
     assert p1.acronym == 'PPGSC'
-    assert p1.level == 'Mestrado/Doutorado'
-    assert p1.rating == '7'
-    assert p1.institution is not None
-    assert p1.institution.institution_acronym == 'UFBA'
-    assert p1.metrics.researchers_count == 2  # noqa: PLR2004
+    assert p1.institution_label == 'UFBA'
 
     p2 = cards[1]
     assert p2.id == 'ppg-2'
-    assert p2.metrics.researchers_count == 0
+    assert p2.acronym == 'PGCOMP'
+    assert p2.institution_label == 'UFBA'
 
     await engine.dispose()
 
@@ -988,3 +1002,54 @@ async def test_query_runner_and_chat_for_groups_and_programs(
     await runner.close()
     for eng in engines.values():
         await eng.dispose()
+
+
+def test_legacy_card_blocks_validate_cleanly():
+    p_block = ProductionsBlock.model_validate({
+        'type': 'productions',
+        'productions': [
+            {
+                'id': 'bp-old',
+                'title': 'Artigo Legado',
+                'type': 'article',
+                'type_label': 'Artigo em Periódico',
+                'year': 2020,
+                'authors': [{'name': 'Autor A', 'order': 1}],
+                'details': {'qualis': 'A1', 'doi': '10.1/old'},
+            }
+        ],
+        'total': 1,
+    })
+    assert p_block.productions[0].details is not None
+    assert p_block.productions[0].details.qualis == 'A1'
+
+    rg_block = ResearchGroupsBlock.model_validate({
+        'type': 'research_groups',
+        'research_groups': [
+            {
+                'id': 'g-old',
+                'dgp_id': '999',
+                'name': 'Grupo Legado',
+                'status': 'certificado',
+                'metrics': {'members_count': 10},
+            }
+        ],
+        'total': 1,
+    })
+    assert rg_block.research_groups[0].name == 'Grupo Legado'
+    assert rg_block.research_groups[0].institution_label is None
+
+    gp_block = GraduateProgramsBlock.model_validate({
+        'type': 'graduate_programs',
+        'graduate_programs': [
+            {
+                'id': 'ppg-old',
+                'code': '123',
+                'name': 'PPG Legado',
+                'acronym': 'PPGL',
+                'level': 'Doutorado',
+            }
+        ],
+        'total': 1,
+    })
+    assert gp_block.graduate_programs[0].acronym == 'PPGL'
