@@ -172,7 +172,7 @@ def test_researchers_policy_covers_production_during_grant():
 
 
 async def test_repository_concepts_link_seeded_sources(session):
-    for name in ('fomento', 'simcc'):
+    for name in ('fomento', 'simcc', 'oda'):
         await seed_catalog(
             session, load_catalog_file(Path(f'catalog/{name}.yaml'))
         )

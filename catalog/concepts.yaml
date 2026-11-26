@@ -34,26 +34,30 @@ concepts:
     synonyms: [instituição, universidade]
     instructions: |
       - Fomento: instituições às quais as bolsas estão vinculadas. Use para perguntas sobre bolsas e bolsistas.
-      - Simcc: instituições de afiliação dos pesquisadores com currículo (`researcher_institution`). Use para perguntas sobre produção e pesquisadores.
+      - Simcc: instituições de afiliação dos pesquisadores com currículo (`researcher_institution`). As instituições principais do SIMCC são identificadas pelo acrônimo (`acronym`). Use para perguntas sobre produção e pesquisadores.
+      - ODA: instituições sede dos grupos de pesquisa do recorte SIMCC (`instituicao`).
       - Pergunta genérica, como "quantas instituições há?": responda pelo fomento, diga que são as instituições das bolsas e mencione numa frase que o Simcc tem as instituições de afiliação dos pesquisadores.
-      - Não há correspondência entre as instituições das duas fontes: nunca some as listas nem cruze instituições por nome ou sigla.
+      - Não há correspondência entre as instituições das fontes: nunca some as listas nem cruze instituições por nome ou sigla entre fontes diferentes.
     entities:
       - fomento:public.instituicoes
       - simcc:public.institution
+      - oda:public.instituicao
 
   - id: pesquisadores
     label: Pesquisadores
     description: >-
       Pessoas que fazem pesquisa. No fomento, os bolsistas (sem nome, com o
       Lattes quando identificado); no Simcc, os pesquisadores com currículo
-      Lattes (nome, ORCID e resumo).
+      Lattes (nome, ORCID e resumo); no ODA, os membros de grupos de pesquisa
+      SIMCC (nome e Lattes).
     synonyms: [pesquisador, bolsista, docente]
     instructions: |
       - Fomento: bolsistas, isto é, pessoas que receberam bolsa na base do módulo de fomento. Use para perguntas genéricas sobre bolsistas e bolsas estaduais/FAPESB.
       - Simcc: pesquisadores com currículo Lattes na plataforma. Use para nomes, ORCID, currículo, produção e também para **bolsistas de produtividade** (PQ, DT, CNPq/Lattes), que ficam na tabela `simcc:public.foment` (sem datas de vigência).
+      - ODA: membros e líderes de grupos de pesquisa do recorte SIMCC (`pesquisador` e `membro_grupo`).
       - Desambiguação de bolsistas: quando a pergunta falar em "bolsista de produtividade", "bolsa de produtividade", "PQ" ou "DT", consulte `simcc:public.foment` junto com `simcc:public.researcher` (e não a fonte `fomento`).
       - Pergunta genérica, como "quantos pesquisadores existem?": responda pelo fomento, diga que o número é de bolsistas do fomento e mencione numa frase quantos pesquisadores com currículo há no Simcc ou que esse número pode ser consultado.
-      - A única ligação entre as fontes é o Lattes (`pesquisadores.lattes` = `researcher.lattes_id`). Nunca some as contagens das duas fontes.
+      - As ligações entre fontes usam o Lattes (`fomento:pesquisadores.lattes` = `simcc:researcher.lattes_id` e `oda:pesquisador.lattes_id` = `simcc:researcher.lattes_id`). Nunca some as contagens entre fontes.
       - Produção durante a bolsa: só quando a pergunta pedir esse período, use a consulta entre fontes com `bp.year_ >= EXTRACT(YEAR FROM b.quando_iniciou) AND (b.quando_terminou IS NULL OR bp.year_ <= EXTRACT(YEAR FROM b.quando_terminou))`, porque a bolsa sem término não tem limite final. Aplique o filtro de status das bolsas e `bp.type = 'ARTICLE'` quando a pergunta for sobre artigos.
       - As tabelas base têm uma linha por autor: conte produções com `COUNT(DISTINCT COALESCE(NULLIF(bp.doi, ''), LOWER(bp.title) || '-' || CAST(bp.year_ AS TEXT)))`, sem repetir coautores.
       - Sem pedido de período, como em "artigos publicados pelos bolsistas", não filtre pela vigência: considere toda a produção.
@@ -61,10 +65,14 @@ concepts:
     entities:
       - fomento:public.pesquisadores
       - simcc:public.researcher
+      - oda:public.pesquisador
 
 # Colunas equivalentes em duas fontes. Consultas entre fontes só juntam por
 # estas ligações; `from` é a fonte em que a cobertura é medida.
 links:
   - from: fomento:public.pesquisadores.lattes
+    to: simcc:public.researcher.lattes_id
+    description: Identificador do currículo Lattes.
+  - from: oda:public.pesquisador.lattes_id
     to: simcc:public.researcher.lattes_id
     description: Identificador do currículo Lattes.

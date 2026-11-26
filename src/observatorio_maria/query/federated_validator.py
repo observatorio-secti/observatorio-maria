@@ -21,6 +21,8 @@ from observatorio_maria.models import (
 )
 from observatorio_maria.query.errors import QueryValidationError
 from observatorio_maria.query.match_text import rewrite_match_text
+from observatorio_maria.query.oda_validation import prepare_oda_query
+from observatorio_maria.query.row_scope import apply_oda_simcc_scope
 from observatorio_maria.query.validator import (
     _check_aggregate_columns,
     _check_functions,
@@ -73,6 +75,9 @@ class FederatedSchema:
     aggregate_columns: set[tuple[str, str]] = field(default_factory=set)
     searchable_columns: set[tuple[str, str]] = field(default_factory=set)
     orderable_columns: set[tuple[str, str]] = field(default_factory=set)
+    enum_values: dict[tuple[str, str], tuple[str, ...]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
@@ -103,6 +108,7 @@ def build_federated_schema(
     aggregate: set[tuple[str, str]] = set()
     searchable: set[tuple[str, str]] = set()
     orderable: set[tuple[str, str]] = set()
+    enums: dict[tuple[str, str], tuple[str, ...]] = {}
 
     for datasource, entities in sources:
         for entity in entities:
@@ -119,6 +125,11 @@ def build_federated_schema(
                     continue
                 name = column.name.lower()
                 columns[name] = column.data_type or 'text'
+                if (
+                    datasource.id.lower() == 'oda'
+                    and column.enum_values is not None
+                ):
+                    enums[(key, name)] = tuple(column.enum_values)
                 if column.access == ColumnAccess.AGGREGATE:
                     aggregate.add((key, name))
                 if column.searchable:
@@ -142,6 +153,7 @@ def build_federated_schema(
         aggregate_columns=aggregate,
         searchable_columns=searchable,
         orderable_columns=orderable,
+        enum_values=enums,
     )
 
 
@@ -376,6 +388,17 @@ def _coverage_query(  # noqa: PLR0911, PLR0914
         f'COUNT(DISTINCT CASE WHEN {key} IN ({other}) THEN {key} END) '
         f'AS found FROM {relations_sql}{where}'
     )
+    if (
+        origin == 'oda'
+        or link.to_datasource_id.lower() == 'oda'
+    ):
+        scoped_cov = apply_oda_simcc_scope(
+            sqlglot.parse_one(sql, read=DIALECT),
+            'oda',
+            federated=True,
+            dialect=DIALECT,
+        )
+        sql = scoped_cov.sql(dialect=DIALECT)
     return CoverageQuery(sql, origin, link.to_datasource_id.lower()), None
 
 
@@ -404,19 +427,21 @@ def validate_federated_query(
         raise QueryValidationError(f'Erro de sintaxe SQL: {exc}') from exc
 
     stmt = _check_statement(statements)
-    if any(t.catalog.lower() == 'oda' for t in stmt.find_all(exp.Table)):
-        raise QueryValidationError(
-            'A fonte ODA aceita apenas consultas individuais com query_data. '
-            'Consultas entre fontes estão bloqueadas para preservar '
-            'o recorte SIMCC.'
-        )
-    _check_functions(stmt)
+    has_oda = any(
+        t.catalog and t.catalog.lower() == 'oda'
+        for t in stmt.find_all(exp.Table)
+    )
+    _check_functions(stmt, allow_case=has_oda)
     cited = _check_tables(stmt, schema)
     _check_source_count(cited)
     _check_stars(stmt)
     _check_limit(stmt, max_rows)
 
     qualified = _qualify_query(stmt, schema)
+    if has_oda:
+        prepare_oda_query(
+            qualified, schema, table_key=_table_key, federated=True
+        )
     sources = _alias_sources(qualified)
     _check_aggregate_columns(qualified, schema, sources, _table_key)
     link = _check_cross_source(qualified, schema, sources)
@@ -431,6 +456,10 @@ def validate_federated_query(
         qualified, DIALECT, schema.searchable_columns, table_resolver
     )
     coverage, reason = _coverage_query(qualified, link, sources)
+    if has_oda:
+        qualified = apply_oda_simcc_scope(
+            qualified, 'oda', federated=True, dialect=DIALECT
+        )
     return FederatedQuery(
         sql=qualified.sql(dialect=DIALECT),
         sources=tuple(sorted(cited)),

@@ -1,17 +1,26 @@
 import asyncio
 import sqlite3
 import time
+from uuid import uuid4
 
 import duckdb
 import pytest
 
 from observatorio_maria.catalog.introspection import SourceUnavailableError
+from observatorio_maria.catalog.links import ResolvedLink
+from observatorio_maria.models import (
+    CatalogColumn,
+    CatalogDataSource,
+    CatalogEntity,
+)
 from observatorio_maria.query import federation
 from observatorio_maria.query.errors import QueryValidationError
 from observatorio_maria.query.execution import QueryTimeoutError
 from observatorio_maria.query.federated_validator import (
     CoverageQuery,
     FederatedQuery,
+    build_federated_schema,
+    validate_federated_query,
 )
 from observatorio_maria.query.federation import (
     FederationLimits,
@@ -263,3 +272,147 @@ def test_attach_limits_postgres_connection():
     assert 'default_transaction_read_only=on' in sql
     assert "password=''p\\''w''" in sql
     assert '(TYPE postgres, READ_ONLY)' in sql
+
+
+@integration
+async def test_oda_federated_query_enforces_simcc_scope_and_coverage(
+    tmp_path,
+):
+    oda_db = tmp_path / 'oda.db'
+    simcc_db = tmp_path / 'simcc.db'
+    with sqlite3.connect(oda_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE instituicao (id TEXT, sigla TEXT, nome TEXT);
+            CREATE TABLE grupo_pesquisa (id TEXT, nome TEXT, situacao TEXT);
+            CREATE TABLE grupo_pesquisa_instituicao (
+                grupo_id TEXT, instituicao_id TEXT, tipo_relacao TEXT
+            );
+            CREATE TABLE pesquisador (id TEXT, nome TEXT, lattes_id TEXT);
+            CREATE TABLE membro_grupo (grupo_id TEXT, pesquisador_id TEXT);
+            INSERT INTO instituicao VALUES
+                ('i1', 'UNEB', 'Universidade do Estado da Bahia'),
+                ('i2', 'OUTRA', 'Outra Universidade');
+            INSERT INTO grupo_pesquisa VALUES
+                ('g1', 'NPAI', 'certificado'),
+                ('g2', 'Externo', 'certificado'),
+                ('g3', 'Parceiro', 'certificado');
+            INSERT INTO grupo_pesquisa_instituicao VALUES
+                ('g1', 'i1', 'sede'),
+                ('g2', 'i2', 'sede'),
+                ('g3', 'i2', 'sede'),
+                ('g3', 'i1', 'parceira');
+            INSERT INTO pesquisador VALUES
+                ('p1', 'Ana SIMCC', 'L1'),
+                ('p2', 'Beto Externo', 'L2'),
+                ('p3', 'Cris Parceira', 'L3');
+            INSERT INTO membro_grupo VALUES
+                ('g1', 'p1'), ('g2', 'p2'), ('g3', 'p3');
+            """
+        )
+    with sqlite3.connect(simcc_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE researcher (lattes_id TEXT, artigos INTEGER);
+            INSERT INTO researcher VALUES ('L1', 8), ('L2', 9), ('L3', 10);
+            """
+        )
+
+    def make_entity(source, name, *cols):
+        ent = CatalogEntity(
+            datasource_id=source,
+            schema_name='main',
+            name=name,
+            visible=True,
+            queryable=True,
+            present=True,
+        )
+        ent.columns = [
+            CatalogColumn(
+                entity_id=ent.id, name=c, visible=True, present=True
+            )
+            for c in cols
+        ]
+        return ent
+
+    schema = build_federated_schema(
+        [
+            (
+                CatalogDataSource(
+                    id='oda',
+                    name='ODA',
+                    connection_env='ODA_DATABASE_URL',
+                    schemas=['main'],
+                ),
+                [
+                    make_entity('oda', 'instituicao', 'id', 'sigla', 'nome'),
+                    make_entity(
+                        'oda', 'grupo_pesquisa', 'id', 'nome', 'situacao'
+                    ),
+                    make_entity(
+                        'oda',
+                        'grupo_pesquisa_instituicao',
+                        'grupo_id',
+                        'instituicao_id',
+                        'tipo_relacao',
+                    ),
+                    make_entity(
+                        'oda', 'pesquisador', 'id', 'nome', 'lattes_id'
+                    ),
+                    make_entity(
+                        'oda', 'membro_grupo', 'grupo_id', 'pesquisador_id'
+                    ),
+                ],
+            ),
+            (
+                CatalogDataSource(
+                    id='simcc',
+                    name='Simcc',
+                    connection_env='SIMCC_DATABASE_URL',
+                    schemas=['main'],
+                ),
+                [make_entity('simcc', 'researcher', 'lattes_id', 'artigos')],
+            ),
+        ],
+        [
+            ResolvedLink(
+                id=uuid4(),
+                from_datasource_id='oda',
+                from_entity='main.pesquisador',
+                from_column='lattes_id',
+                to_datasource_id='simcc',
+                to_entity='main.researcher',
+                to_column='lattes_id',
+                description=None,
+                enabled=True,
+                active=True,
+            )
+        ],
+    )
+
+    validated = validate_federated_query(
+        'SELECT gp.nome, p.nome AS pesquisador, r.artigos '
+        'FROM oda.main.grupo_pesquisa gp '
+        'JOIN oda.main.membro_grupo mg ON mg.grupo_id = gp.id '
+        'JOIN oda.main.pesquisador p ON p.id = mg.pesquisador_id '
+        'JOIN simcc.main.researcher r ON r.lattes_id = p.lattes_id '
+        'ORDER BY gp.nome',
+        schema,
+    )
+    result = await execute_federated_query(
+        validated,
+        {
+            'oda': f'sqlite+aiosqlite:///{oda_db}',
+            'simcc': f'sqlite+aiosqlite:///{simcc_db}',
+        },
+        FederationLimits(),
+    )
+
+    assert result.rows == [['NPAI', 'Ana SIMCC', 8]]
+    assert result.coverage == {
+        'available': True,
+        'source': 'oda',
+        'target': 'simcc',
+        'keys': 1,
+        'found': 1,
+    }

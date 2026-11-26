@@ -297,7 +297,9 @@ def _check_aggregate_columns(
     table_key: Callable[[exp.Table], str] = lambda table: table.name.lower(),
 ) -> None:
     scope_sources = {}
-    if getattr(schema, 'datasource_id', None) == 'oda':
+    if getattr(schema, 'datasource_id', None) == 'oda' or 'oda' in getattr(
+        schema, 'source_ids', ()
+    ):
         for scope in traverse_scope(qualified):
             chain = []
             current = scope
