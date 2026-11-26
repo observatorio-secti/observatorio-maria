@@ -1,7 +1,9 @@
 """Pacote de validação e execução de consultas a dados do catálogo."""
 
 from observatorio_maria.query.cards import (
+    hydrate_graduate_programs,
     hydrate_productions,
+    hydrate_research_groups,
     hydrate_researchers,
 )
 from observatorio_maria.query.errors import (
@@ -43,7 +45,9 @@ __all__ = [
     'check_query_cost',
     'execute_readonly_query',
     'format_untrusted_data_xml',
+    'hydrate_graduate_programs',
     'hydrate_productions',
+    'hydrate_research_groups',
     'hydrate_researchers',
     'infer_column_types',
     'normalize_term',

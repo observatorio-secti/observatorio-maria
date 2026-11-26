@@ -314,9 +314,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .values-editor .actions { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; }
 .values-editor .link { background: none; border: 0; color: var(--danger); cursor: pointer; font-size: 0.8rem; padding: 0; }
 
-/* Cards estruturados: Pesquisadores e Produções */
-.block-researchers, .block-productions { display: flex; flex-direction: column; gap: 10px; }
-.block-researchers h4, .block-productions h4 { margin: 0 0 6px; font-size: 0.9rem; }
+/* Cards estruturados: Pesquisadores, Produções, Grupos e Programas */
+.block-researchers,
+.block-productions,
+.block-research-groups,
+.block-graduate-programs { display: flex; flex-direction: column; gap: 10px; }
+.block-researchers h4,
+.block-productions h4,
+.block-research-groups h4,
+.block-graduate-programs h4 { margin: 0 0 6px; font-size: 0.9rem; }
 .cards-list { display: flex; flex-direction: column; gap: 10px; margin: 4px 0; }
 .card-item {
   background: var(--surface);

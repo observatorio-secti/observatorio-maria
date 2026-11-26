@@ -3,14 +3,18 @@
 import json
 import sqlite3
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from observatorio_maria.models import CatalogDataSource
+from observatorio_maria.evaluation.checks import answer_texts
+from observatorio_maria.models import CatalogDataSource, Message, MessageRole
 from observatorio_maria.query.cards import (
     MAX_CARDS,
+    hydrate_graduate_programs,
     hydrate_productions,
+    hydrate_research_groups,
     hydrate_researchers,
 )
 from observatorio_maria.query.execution import (
@@ -19,7 +23,11 @@ from observatorio_maria.query.execution import (
     result_from_block,
 )
 from observatorio_maria.query.tool import QueryRunner
-from observatorio_maria.services.chat import ChatService
+from observatorio_maria.services.chat import (
+    ChatService,
+    blocks_to_text,
+    restore_history_results,
+)
 from observatorio_maria.settings import Settings
 
 
@@ -548,3 +556,435 @@ def test_result_from_block_for_cards():
     assert q_p.result_id == 'h2'
     assert q_p.columns == ['id', 'title', 'type', 'year']
     assert q_p.rows[0] == ['p-1', 'Artigo Um', 'article', 2024]
+
+    rg_block = {
+        'type': 'research_groups',
+        'research_groups': [
+            {
+                'id': 'gp-1',
+                'dgp_id': '123456',
+                'name': 'Grupo A',
+                'status': 'certificado',
+                'formation_year': 2018,
+                'area': 'Saúde Coletiva',
+            }
+        ],
+        'origin': {'sources': ['ODA']},
+    }
+    q_rg = result_from_block(rg_block, 'h3')
+    assert isinstance(q_rg, QueryResult)
+    assert q_rg.result_id == 'h3'
+    assert q_rg.columns == [
+        'id',
+        'dgp_id',
+        'name',
+        'status',
+        'formation_year',
+        'area',
+    ]
+    assert q_rg.rows[0] == [
+        'gp-1',
+        '123456',
+        'Grupo A',
+        'certificado',
+        2018,
+        'Saúde Coletiva',
+    ]
+
+    gp_block = {
+        'type': 'graduate_programs',
+        'graduate_programs': [
+            {
+                'id': 'ppg-1',
+                'code': '28001010001P0',
+                'name': 'PPG Saúde',
+                'acronym': 'PPGSC',
+                'level': 'Doutorado',
+                'rating': '6',
+                'area': 'Saúde Coletiva',
+            }
+        ],
+        'origin': {'sources': ['Simcc']},
+    }
+    q_gp = result_from_block(gp_block, 'h4')
+    assert isinstance(q_gp, QueryResult)
+    assert q_gp.result_id == 'h4'
+    assert q_gp.columns == [
+        'id',
+        'code',
+        'name',
+        'acronym',
+        'level',
+        'rating',
+        'area',
+    ]
+    assert q_gp.rows[0] == [
+        'ppg-1',
+        '28001010001P0',
+        'PPG Saúde',
+        'PPGSC',
+        'Doutorado',
+        '6',
+        'Saúde Coletiva',
+    ]
+
+
+@pytest.fixture
+def oda_full_db(tmp_path):
+    db_file = tmp_path / 'oda_full.db'
+    with sqlite3.connect(db_file) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE instituicao (
+                id TEXT PRIMARY KEY,
+                nome TEXT,
+                sigla TEXT
+            );
+            INSERT INTO instituicao VALUES
+                ('i-ufba', 'Universidade Federal da Bahia', 'UFBA'),
+                ('i-ifba', 'Campus Vitória da Conquista', 'IFBA - Conquista'),
+                ('i-fiocruz-ba', 'Instituto Gonçalo Moniz', 'FIOCRUZ'),
+                ('i-fiocruz-rj', 'Fiocruz Rio de Janeiro', 'FIOCRUZ'),
+                ('i-fora', 'Outra Instituição', 'OUTRA');
+
+            CREATE TABLE grupo_pesquisa (
+                id TEXT PRIMARY KEY,
+                dgp_id TEXT,
+                nome TEXT,
+                ano_formacao INTEGER,
+                area_predominante TEXT,
+                repercussao TEXT,
+                situacao TEXT,
+                cidade TEXT,
+                uf TEXT
+            );
+            INSERT INTO grupo_pesquisa VALUES
+                ('g-1', '111001', 'Núcleo Saúde Bahia', 2015, 'Saúde Coletiva',
+                 'Grupo com CPF 123.456.789-00 na repercussão.',
+                 'certificado', 'Salvador', 'BA'),
+                ('g-2', '111002', 'Grupo IFBA Campus', 2019, 'Computação',
+                 'Automação regional.', 'certificado',
+                 'Vitória da Conquista', 'BA'),
+                ('g-3', '111003', 'Grupo Moniz', 2012, 'Imunologia',
+                 'Arboviroses.', 'certificado', 'Salvador', 'BA'),
+                ('g-parceira', '111004', 'Grupo Só Parceira', 2020, 'Física',
+                 'Não é sede SIMCC.', 'certificado', 'Recife', 'PE'),
+                ('g-fio-rj', '111005', 'Grupo Fiocruz RJ', 2010, 'Biologia',
+                 'Fora da Bahia.', 'certificado', 'Rio de Janeiro', 'RJ');
+
+            CREATE TABLE grupo_pesquisa_instituicao (
+                grupo_id TEXT,
+                instituicao_id TEXT,
+                tipo_relacao TEXT,
+                unidade TEXT,
+                unidade_uf TEXT
+            );
+            INSERT INTO grupo_pesquisa_instituicao VALUES
+                ('g-1', 'i-ufba', 'sede', 'Instituto de Saúde Coletiva', 'BA'),
+                ('g-2', 'i-ifba', 'sede', 'Campus Conquista', 'BA'),
+                ('g-3', 'i-fiocruz-ba', 'sede', 'IGM', 'BA'),
+                ('g-parceira', 'i-fora', 'sede', NULL, 'PE'),
+                ('g-parceira', 'i-ufba', 'parceira', NULL, 'BA'),
+                ('g-fio-rj', 'i-fiocruz-rj', 'sede', NULL, 'RJ');
+
+            CREATE TABLE pesquisador (
+                id TEXT PRIMARY KEY,
+                lattes_id TEXT,
+                nome TEXT
+            );
+            INSERT INTO pesquisador VALUES
+                ('p-1', '1000100010001000', 'Profa. Ana Líder'),
+                ('p-2', '2000200020002000', 'Dr. Carlos Membro'),
+                ('p-3', NULL, 'Profa. Bia IFBA');
+
+            CREATE TABLE membro_grupo (
+                grupo_id TEXT,
+                pesquisador_id TEXT,
+                e_lider INTEGER
+            );
+            INSERT INTO membro_grupo VALUES
+                ('g-1', 'p-1', 1),
+                ('g-1', 'p-1', 1),
+                ('g-1', 'p-2', 0),
+                ('g-2', 'p-3', 1);
+
+            CREATE TABLE linha_pesquisa (
+                id TEXT PRIMARY KEY,
+                grupo_id TEXT,
+                titulo TEXT
+            );
+            INSERT INTO linha_pesquisa VALUES
+                ('lp-1', 'g-1', 'Epidemiologia'),
+                ('lp-2', 'g-1', 'Vigilância Genômica');
+
+            CREATE TABLE setor_aplicacao (
+                id TEXT PRIMARY KEY,
+                nome TEXT
+            );
+            INSERT INTO setor_aplicacao VALUES ('sa-1', 'Saúde humana');
+
+            CREATE TABLE linha_pesquisa_setor_aplicacao (
+                linha_pesquisa_id TEXT,
+                setor_aplicacao_id TEXT
+            );
+            INSERT INTO linha_pesquisa_setor_aplicacao VALUES
+                ('lp-1', 'sa-1'),
+                ('lp-2', 'sa-1');
+            """
+        )
+    return str(db_file)
+
+
+@pytest.mark.asyncio
+async def test_hydrate_research_groups_empty():
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    cards = await hydrate_research_groups(engine, 'main', [])
+    assert cards == []
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_hydrate_research_groups_respects_simcc_scope(oda_full_db):
+    engine = create_async_engine(f'sqlite+aiosqlite:///{oda_full_db}')
+    cards = await hydrate_research_groups(
+        engine,
+        'main',
+        ['111001', 'g-2', 'g-3', 'g-parceira', 'g-fio-rj'],
+    )
+    assert [c.id for c in cards] == ['g-1', 'g-2', 'g-3']
+
+    g1 = cards[0]
+    assert g1.dgp_id == '111001'
+    assert g1.name == 'Núcleo Saúde Bahia'
+    assert g1.status == 'certificado'
+    assert g1.formation_year == 2015  # noqa: PLR2004
+    assert '[CPF MASCARADO]' in g1.repercussion
+    assert g1.institution is not None
+    assert g1.institution.institution_acronym == 'UFBA'
+    assert g1.institution.unit == 'Instituto de Saúde Coletiva'
+    assert len(g1.leaders) == 1
+    assert g1.leaders[0].name == 'Profa. Ana Líder'
+    assert g1.leaders[0].lattes_id == '1000100010001000'
+    assert g1.research_lines == ['Epidemiologia', 'Vigilância Genômica']
+    assert g1.sectors == ['Saúde humana']
+    assert g1.metrics.members_count == 2  # noqa: PLR2004
+    assert g1.metrics.leaders_count == 1
+    assert g1.metrics.lines_count == 2  # noqa: PLR2004
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_hydrate_graduate_programs_full_and_dedup(simcc_full_db):
+    with sqlite3.connect(simcc_full_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE graduate_program (
+                graduate_program_id TEXT PRIMARY KEY,
+                code TEXT,
+                name TEXT,
+                acronym TEXT,
+                area TEXT,
+                basic_area TEXT,
+                modality TEXT,
+                type TEXT,
+                rating TEXT,
+                institution_id TEXT,
+                city TEXT,
+                state TEXT
+            );
+            INSERT INTO graduate_program VALUES
+                ('ppg-1', '28001010001P0',
+                 'Programa de Pós-Graduação em Saúde Coletiva',
+                 'PPGSC', 'Saúde Coletiva', 'Saúde Coletiva',
+                 'Acadêmico', 'Mestrado/Doutorado', '7',
+                 'inst-ufba', 'Salvador', 'BA'),
+                ('ppg-2', '28001010002P6',
+                 'Programa de Pós-Graduação em Ciência da Computação',
+                 'PGCOMP', 'Ciência da Computação', 'Ciência da Computação',
+                 'Acadêmico', 'Doutorado', '5',
+                 'inst-ufba', 'Salvador', 'BA');
+
+            CREATE TABLE graduate_program_researcher (
+                graduate_program_id TEXT,
+                researcher_id TEXT,
+                type_ TEXT,
+                tag TEXT
+            );
+            INSERT INTO graduate_program_researcher VALUES
+                ('ppg-1', 'r-001', 'PERMANENTE', NULL),
+                ('ppg-1', 'r-001', 'PERMANENTE', 'legado'),
+                ('ppg-1', 'r-002', 'COLABORADOR', NULL);
+            """
+        )
+
+    engine = create_async_engine(f'sqlite+aiosqlite:///{simcc_full_db}')
+    cards = await hydrate_graduate_programs(
+        engine, 'main', ['28001010001P0', 'ppg-2']
+    )
+    assert len(cards) == 2  # noqa: PLR2004
+
+    p1 = cards[0]
+    assert p1.id == 'ppg-1'
+    assert p1.code == '28001010001P0'
+    assert p1.acronym == 'PPGSC'
+    assert p1.level == 'Mestrado/Doutorado'
+    assert p1.rating == '7'
+    assert p1.institution is not None
+    assert p1.institution.institution_acronym == 'UFBA'
+    assert p1.metrics.researchers_count == 2  # noqa: PLR2004
+
+    p2 = cards[1]
+    assert p2.id == 'ppg-2'
+    assert p2.metrics.researchers_count == 0
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_query_runner_and_chat_for_groups_and_programs(
+    oda_full_db, simcc_full_db, session, monkeypatch
+):
+    with sqlite3.connect(simcc_full_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE graduate_program (
+                graduate_program_id TEXT PRIMARY KEY,
+                code TEXT,
+                name TEXT,
+                acronym TEXT,
+                area TEXT,
+                basic_area TEXT,
+                modality TEXT,
+                type TEXT,
+                rating TEXT,
+                institution_id TEXT,
+                city TEXT,
+                state TEXT
+            );
+            INSERT INTO graduate_program VALUES
+                ('ppg-1', '28001010001P0', 'PPG Saúde', 'PPGSC',
+                 'Saúde Coletiva', 'Saúde Coletiva', 'Acadêmico',
+                 'Doutorado', '7', 'inst-ufba', 'Salvador', 'BA');
+            CREATE TABLE graduate_program_researcher (
+                graduate_program_id TEXT,
+                researcher_id TEXT
+            );
+            INSERT INTO graduate_program_researcher VALUES ('ppg-1', 'r-001');
+            """
+        )
+
+    monkeypatch.setenv('TEST_ODA_URL', f'sqlite+aiosqlite:///{oda_full_db}')
+    monkeypatch.setenv('TEST_SIMCC_URL', f'sqlite+aiosqlite:///{simcc_full_db}')
+    session.add_all([
+        CatalogDataSource(
+            id='oda',
+            name='ODA',
+            connection_env='TEST_ODA_URL',
+            schemas=['main'],
+            enabled=True,
+        ),
+        CatalogDataSource(
+            id='simcc',
+            name='Simcc',
+            connection_env='TEST_SIMCC_URL',
+            schemas=['main'],
+            enabled=True,
+        ),
+    ])
+    await session.commit()
+
+    store = ResultStore()
+    res_g = store.add(
+        'oda',
+        'SELECT id, nome FROM grupo_pesquisa',
+        ['id', 'nome'],
+        [['g-1', 'Núcleo Saúde Bahia']],
+        truncated=False,
+    )
+    res_p = store.add(
+        'simcc',
+        'SELECT graduate_program_id, name FROM graduate_program',
+        ['graduate_program_id', 'name'],
+        [['ppg-1', 'PPG Saúde']],
+        truncated=False,
+    )
+
+    engines = {
+        f'sqlite+aiosqlite:///{oda_full_db}': create_async_engine(
+            f'sqlite+aiosqlite:///{oda_full_db}'
+        ),
+        f'sqlite+aiosqlite:///{simcc_full_db}': create_async_engine(
+            f'sqlite+aiosqlite:///{simcc_full_db}'
+        ),
+    }
+    runner = QueryRunner(
+        session, store, engine_factory=lambda url: engines[url]
+    )
+
+    chat_service = ChatService(
+        session=session,
+        registry=MagicMock(),
+        tracer=MagicMock(),
+        callbacks=[],
+        settings=Settings(),
+    )
+
+    msg_g, _ = await chat_service._execute_tool_call(
+        {
+            'name': 'show_research_groups',
+            'args': {'result_id': res_g.result_id},
+            'id': 'cg',
+        },
+        runner,
+        MagicMock(),
+        'sess-g',
+    )
+    assert json.loads(msg_g.content)['status'] == 'ok'
+
+    msg_p, _ = await chat_service._execute_tool_call(
+        {
+            'name': 'show_graduate_programs',
+            'args': {'result_id': res_p.result_id},
+            'id': 'cp',
+        },
+        runner,
+        MagicMock(),
+        'sess-p',
+    )
+    assert json.loads(msg_p.content)['status'] == 'ok'
+
+    assert [b['type'] for b in runner.pending_blocks] == [
+        'research_groups',
+        'graduate_programs',
+    ]
+
+    summary = blocks_to_text(
+        runner.pending_blocks, block_ids=iter(['h1', 'h2'])
+    )
+    assert 'Grupos de pesquisa' in summary
+    assert 'Programas de pós-graduação' in summary
+    assert 'Núcleo Saúde Bahia' in summary
+    assert 'PPG Saúde' in summary
+
+    texts = answer_texts(runner.pending_blocks)
+    assert any('Núcleo Saúde Bahia' in t for t in texts)
+    assert any('PPG Saúde' in t for t in texts)
+
+    hist_store = ResultStore()
+    restore_history_results(
+        [
+            Message(
+                conversation_id=uuid4(),
+                role=MessageRole.ASSISTANT,
+                content=runner.pending_blocks,
+            )
+        ],
+        hist_store,
+    )
+    assert hist_store.get('h1') is not None
+    assert hist_store.get('h2') is not None
+
+    await runner.close()
+    for eng in engines.values():
+        await eng.dispose()

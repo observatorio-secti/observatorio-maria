@@ -709,6 +709,220 @@ const blockRenderers = {
     );
     return node;
   },
+
+  research_groups(block) {
+    const node = el('div', { class: 'block block-research-groups' });
+    node.append(el('h4', {}, block.title || 'Grupos de Pesquisa'));
+
+    const list = el('div', { class: 'cards-list' });
+    (block.research_groups || []).forEach((g) => {
+      const card = el('div', { class: 'card-item card-research-group' });
+      const titleGroup = el('div', { class: 'card-title-group' });
+      titleGroup.append(el('div', { class: 'card-title' }, g.name));
+
+      if (g.dgp_id) {
+        const sub = el('div', { class: 'card-subtitle' }, `DGP: ${g.dgp_id}`);
+        titleGroup.append(sub);
+      }
+
+      const badges = el('div', { class: 'card-badges' });
+      if (g.status) badges.append(el('span', { class: 'badge badge-accent' }, g.status));
+      const inst = g.institution || {};
+      const instLabel = inst.institution_acronym || inst.institution_name;
+      if (instLabel) {
+        const label = inst.unit ? `${instLabel} · ${inst.unit}` : instLabel;
+        badges.append(el('span', { class: 'badge' }, label));
+      }
+      if (g.formation_year) badges.append(el('span', { class: 'badge' }, `Desde ${g.formation_year}`));
+      if (g.city || g.state) {
+        badges.append(el('span', { class: 'badge' }, [g.city, g.state].filter(Boolean).join(' - ')));
+      }
+      if (g.area) badges.append(el('span', { class: 'badge' }, g.area));
+      if (badges.children.length > 0) titleGroup.append(badges);
+
+      card.append(el('div', { class: 'card-header' }, titleGroup));
+
+      if (g.repercussion) {
+        card.append(el('p', { class: 'card-abstract' }, g.repercussion));
+      }
+
+      const detailsGrid = el('div', { class: 'card-details-grid' });
+      const leaders = g.leaders || [];
+      if (leaders.length > 0) {
+        const span = el('span');
+        span.append('Líderes: ');
+        leaders.forEach((l, idx) => {
+          if (idx > 0) span.append(', ');
+          if (l.lattes_id) {
+            span.append(el('a', {
+              class: 'card-link',
+              href: `http://lattes.cnpq.br/${l.lattes_id}`,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+            }, l.name));
+          } else {
+            span.append(el('strong', {}, l.name));
+          }
+        });
+        detailsGrid.append(span);
+      }
+      const lines = g.research_lines || [];
+      if (lines.length > 0) {
+        const shown = lines.slice(0, 4).join('; ');
+        const suffix = lines.length > 4 ? ` (+${lines.length - 4})` : '';
+        const span = el('span');
+        span.append('Linhas: ', el('strong', {}, `${shown}${suffix}`));
+        detailsGrid.append(span);
+      }
+      const sectors = g.sectors || [];
+      if (sectors.length > 0) {
+        const span = el('span');
+        span.append('Setores: ', el('strong', {}, sectors.join('; ')));
+        detailsGrid.append(span);
+      }
+      if (detailsGrid.children.length > 0) card.append(detailsGrid);
+
+      const m = g.metrics || {};
+      const metricBar = el('div', { class: 'card-metrics' });
+      [
+        ['Membros', m.members_count],
+        ['Líderes', m.leaders_count],
+        ['Linhas de pesquisa', m.lines_count],
+      ].forEach(([lbl, val]) => {
+        if (val !== null && val !== undefined && val > 0) {
+          const itemNode = el('div', { class: 'card-metric-item' });
+          itemNode.append(`${lbl}: `, el('strong', {}, Number(val).toLocaleString('pt-BR')));
+          metricBar.append(itemNode);
+        }
+      });
+      if (metricBar.children.length > 0) card.append(metricBar);
+
+      list.append(card);
+    });
+    node.append(list);
+
+    const notice = truncationNotice(block, (block.research_groups || []).length);
+    if (notice) node.append(notice);
+    const origin = originFooter(block.origin);
+    if (origin) node.append(origin);
+
+    const csvCols = [
+      { key: 'name', label: 'Nome' },
+      { key: 'dgp_id', label: 'DGP' },
+      { key: 'status', label: 'Situação' },
+      { key: 'formation_year', label: 'Ano de formação' },
+      { key: 'area', label: 'Área predominante' },
+      { key: 'institution', label: 'Instituição sede' },
+      { key: 'location', label: 'Cidade/UF' },
+      { key: 'leaders', label: 'Líderes' },
+      { key: 'members_count', label: 'Membros' },
+      { key: 'lines_count', label: 'Linhas de pesquisa' },
+    ];
+    const csvRows = (block.research_groups || []).map((g) => ({
+      name: g.name,
+      dgp_id: g.dgp_id || '',
+      status: g.status || '',
+      formation_year: g.formation_year || '',
+      area: g.area || '',
+      institution: g.institution?.institution_acronym || g.institution?.institution_name || '',
+      location: [g.city, g.state].filter(Boolean).join(' - '),
+      leaders: (g.leaders || []).map((l) => l.name).join('; '),
+      members_count: g.metrics?.members_count || 0,
+      lines_count: g.metrics?.lines_count || 0,
+    }));
+    node.append(exportActions([['Baixar CSV', () => saveCsv(csvCols, csvRows, block)]]));
+    return node;
+  },
+
+  graduate_programs(block) {
+    const node = el('div', { class: 'block block-graduate-programs' });
+    node.append(el('h4', {}, block.title || 'Programas de Pós-Graduação'));
+
+    const list = el('div', { class: 'cards-list' });
+    (block.graduate_programs || []).forEach((p) => {
+      const card = el('div', { class: 'card-item card-graduate-program' });
+      const titleGroup = el('div', { class: 'card-title-group' });
+      const fullTitle = p.acronym ? `${p.name} (${p.acronym})` : p.name;
+      titleGroup.append(el('div', { class: 'card-title' }, fullTitle));
+
+      if (p.code) {
+        titleGroup.append(el('div', { class: 'card-subtitle' }, `Código CAPES: ${p.code}`));
+      }
+
+      const badges = el('div', { class: 'card-badges' });
+      if (p.level) badges.append(el('span', { class: 'badge badge-accent' }, p.level));
+      if (p.rating) badges.append(el('span', { class: 'badge badge-qualis' }, `Nota CAPES ${p.rating}`));
+      const inst = p.institution || {};
+      const instLabel = inst.institution_acronym || inst.institution_name;
+      if (instLabel) badges.append(el('span', { class: 'badge' }, instLabel));
+      if (p.modality) badges.append(el('span', { class: 'badge' }, p.modality));
+      if (p.city || p.state) {
+        badges.append(el('span', { class: 'badge' }, [p.city, p.state].filter(Boolean).join(' - ')));
+      }
+      if (badges.children.length > 0) titleGroup.append(badges);
+
+      card.append(el('div', { class: 'card-header' }, titleGroup));
+
+      const detailsGrid = el('div', { class: 'card-details-grid' });
+      if (p.area) {
+        const span = el('span');
+        span.append('Área de avaliação: ', el('strong', {}, p.area));
+        detailsGrid.append(span);
+      }
+      if (p.basic_area) {
+        const span = el('span');
+        span.append('Área básica: ', el('strong', {}, p.basic_area));
+        detailsGrid.append(span);
+      }
+      if (detailsGrid.children.length > 0) card.append(detailsGrid);
+
+      const researchersCount = p.metrics?.researchers_count;
+      if (researchersCount !== null && researchersCount !== undefined) {
+        const metricBar = el('div', { class: 'card-metrics' });
+        const itemNode = el('div', { class: 'card-metric-item' });
+        itemNode.append('Docentes vinculados: ', el('strong', {}, Number(researchersCount).toLocaleString('pt-BR')));
+        metricBar.append(itemNode);
+        card.append(metricBar);
+      }
+
+      list.append(card);
+    });
+    node.append(list);
+
+    const notice = truncationNotice(block, (block.graduate_programs || []).length);
+    if (notice) node.append(notice);
+    const origin = originFooter(block.origin);
+    if (origin) node.append(origin);
+
+    const csvCols = [
+      { key: 'name', label: 'Nome' },
+      { key: 'acronym', label: 'Sigla' },
+      { key: 'code', label: 'Código CAPES' },
+      { key: 'level', label: 'Nível' },
+      { key: 'rating', label: 'Nota CAPES' },
+      { key: 'modality', label: 'Modalidade' },
+      { key: 'area', label: 'Área de avaliação' },
+      { key: 'basic_area', label: 'Área básica' },
+      { key: 'institution', label: 'Instituição' },
+      { key: 'location', label: 'Cidade/UF' },
+      { key: 'researchers_count', label: 'Docentes vinculados' },
+    ];
+    const csvRows = (block.graduate_programs || []).map((p) => ({
+      name: p.name,
+      acronym: p.acronym || '',
+      code: p.code || '',
+      level: p.level || '',
+      rating: p.rating || '',
+      modality: p.modality || '',
+      area: p.area || '',
+      basic_area: p.basic_area || '',
+      institution: p.institution?.institution_acronym || p.institution?.institution_name || '',
+      location: [p.city, p.state].filter(Boolean).join(' - '),
+      researchers_count: p.metrics?.researchers_count || 0,
+    }));
+    node.append(exportActions([['Baixar CSV', () => saveCsv(csvCols, csvRows, block)]]));
+    return node;
+  },
 };
 
 function suggestionsBlock(block) {
@@ -1177,6 +1391,76 @@ const SAMPLE_CONTENT = [
     origin: {
       sources: ['Produção científica (Simcc)'],
       description: 'Artigos científicos recentes',
+      queried_at: '2026-11-06T10:00:00Z',
+    }
+  },
+  {
+    type: 'research_groups',
+    title: 'Grupos de pesquisa em saúde na Bahia (exemplo)',
+    research_groups: [
+      {
+        id: 'gp-1',
+        dgp_id: '0000123456',
+        name: 'Núcleo de Estudos em Saúde Coletiva e Arboviroses',
+        status: 'certificado',
+        formation_year: 2016,
+        area: 'Saúde Coletiva',
+        repercussion: 'Desenvolve estudos epidemiológicos e de vigilância genômica em municípios baianos.',
+        city: 'Salvador',
+        state: 'BA',
+        institution: {
+          institution_id: 'inst-ufba',
+          institution_name: 'Universidade Federal da Bahia',
+          institution_acronym: 'UFBA',
+          unit: 'Instituto de Saúde Coletiva',
+          unit_uf: 'BA',
+        },
+        leaders: [
+          { name: 'Dra. Maria Santos Silva', lattes_id: '1234567890123456' },
+        ],
+        research_lines: [
+          'Epidemiologia das arboviroses',
+          'Vigilância genômica em saúde pública',
+        ],
+        sectors: ['Saúde humana'],
+        metrics: { members_count: 18, leaders_count: 1, lines_count: 2 },
+      }
+    ],
+    total: 1,
+    origin: {
+      sources: ['Grupos de pesquisa (ODA · SIMCC)'],
+      description: 'Grupos certificados na área de Saúde Coletiva',
+      queried_at: '2026-11-06T10:00:00Z',
+    }
+  },
+  {
+    type: 'graduate_programs',
+    title: 'Programas de pós-graduação em destaque (exemplo)',
+    graduate_programs: [
+      {
+        id: 'ppg-1',
+        code: '28001010001P0',
+        name: 'Programa de Pós-Graduação em Saúde Coletiva',
+        acronym: 'PPGSC',
+        area: 'Saúde Coletiva',
+        basic_area: 'Saúde Coletiva',
+        modality: 'Acadêmico',
+        level: 'Mestrado/Doutorado',
+        rating: '7',
+        city: 'Salvador',
+        state: 'BA',
+        institution: {
+          institution_id: 'inst-ufba',
+          institution_name: 'Universidade Federal da Bahia',
+          institution_acronym: 'UFBA',
+        },
+        metrics: { researchers_count: 42 },
+      }
+    ],
+    total: 1,
+    origin: {
+      sources: ['Produção científica (Simcc)'],
+      description: 'Programas de pós-graduação da UFBA',
       queried_at: '2026-11-06T10:00:00Z',
     }
   },

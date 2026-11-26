@@ -10,7 +10,7 @@ API da **Maria**, agente de IA do Observatório Maria voltado à pesquisa cient�
 |---|---|
 | **Conversas** | Criar, listar (paginado, mais recentes primeiro), detalhar, renomear e excluir (as mensagens vão junto). Título automático a partir da primeira pergunta. |
 | **Chat** | Envio de mensagem com resposta completa ou em **streaming (SSE)**, com o texto chegando enquanto é gerado. O histórico da conversa é enviado como contexto ao modelo. |
-| **Contrato de conteúdo** | Mensagens em **blocos tipados** (`text`, `chart`, `table`, `researchers`, `productions`), prontos para gráficos, tabelas e cards no frontend. |
+| **Contrato de conteúdo** | Mensagens em **blocos tipados** (`text`, `chart`, `table`, `researchers`, `productions`, `research_groups`, `graduate_programs`), prontos para gráficos, tabelas e cards no frontend. |
 | **Ranking de pesquisadores** | Busca por tema no Simcc ordenada por relevância, com o critério da busca V2 do Simcc, evidências em cada card e a data dos dados. |
 | **Modelos de IA** | Três níveis internos (`fast`, `medium`, `advanced`), configuráveis por ambiente e independentes de provedor. Não são expostos nem escolhidos pelo cliente. |
 | **Confiabilidade** | Persistência atômica: pergunta e resposta só são gravadas quando a geração termina. Falhas e interrupções não deixam registros parciais. |
@@ -279,14 +279,16 @@ O corpo de envio aceita **somente** `content` (1 a 10.000 caracteres). Campos ex
 ]
 ```
 
-Hoje a Maria produz blocos `text`, `chart`, `table`, `researchers` e `productions` a partir de consultas a fontes de dados ativas do catálogo.
+Hoje a Maria produz blocos `text`, `chart`, `table`, `researchers`, `productions`, `research_groups` e `graduate_programs` a partir de consultas a fontes de dados ativas do catálogo.
 
 O bloco `text` vem primeiro e explica as visualizações: o que mostram, o principal destaque e as ressalvas. Depois de pedir gráficos, tabelas ou cards estruturados, o modelo é chamado mais uma vez, sem ferramentas, para escrever essa explicação, e a última chamada do orçamento também é sem ferramentas. Uma resposta só com visualizações ou cards é aceita como exceção, quando o modelo não devolve texto.
 
-Além de gráficos e tabelas, a Maria oferece ferramentas especializadas para o Simcc:
+Além de gráficos e tabelas, a Maria oferece ferramentas especializadas para apresentar cards ricos no Simcc e no ODA:
 - `show_researchers`: gera um bloco `researchers` com cards completos de pesquisadores hidratados a partir de `id` ou `lattes_id`. Os cards incluem nome, Lattes, link de foto oficial do CNPq, resumo, titulação, cidade/estado, território de identidade, afiliações institucionais e métricas de produtividade (artigos, livros, patentes, softwares, índice H, citações OpenAlex).
 - `search_researchers`: encontra pesquisadores que trabalham com um tema e os ordena por relevância, com o mesmo critério da busca V2 do Simcc (ver **Ranking de pesquisadores** em 🗂️ Catálogo de dados). Cria o bloco `researchers` na ordem do ranking, com `ranking` no bloco e `evidence` em cada card, sem passar por `show_researchers`.
 - `show_productions`: gera um bloco `productions` com cards ricos de produções científicas/tecnológicas (artigos, livros, capítulos, patentes, softwares e participação em eventos) hidratados a partir de `id` ou `canonical_id`. Os cards incluem título, tipo padronizado, ano, autores estruturados e detalhes específicos (Qualis periódicos, DOI, ISSN/ISBN, veículo de publicação, status de patentes e dados de eventos).
+- `show_research_groups`: gera um bloco `research_groups` com cards de grupos de pesquisa do ODA (sempre dentro do recorte institucional SIMCC) hidratados a partir de `id`, `grupo_id` ou `dgp_id`. Os cards incluem nome, identificador DGP, situação, ano de formação, área predominante, repercussão, cidade/UF, instituição sede e unidade, líderes, linhas de pesquisa, setores de aplicação e métricas (membros, líderes e linhas).
+- `show_graduate_programs`: gera um bloco `graduate_programs` com cards de programas de pós-graduação do Simcc hidratados a partir de `graduate_program_id`, `id` ou `code`. Os cards incluem nome, sigla, código CAPES, nível, nota CAPES, modalidade, área de avaliação e área básica, cidade/UF, instituição sede e contagem deduplicada de docentes vinculados.
 
 Num bloco `researchers` vindo de `search_researchers`, `total` é o número de pesquisadores encontrados (os cards são os mais relevantes, até 20) e `truncated` é falso. Os campos novos são opcionais, e blocos gravados sem eles continuam válidos:
 
@@ -334,7 +336,7 @@ Respostas que consultaram dados terminam com um bloco `suggestions` (`questions`
 |---|---|---|
 | `message.user` | `MessagePublic` da pergunta | Logo no início |
 | `activity` | `{"kind": "query", "source": "…", "description": "…"}` | Antes de cada consulta a uma fonte de dados |
-| `content.delta` | Fragmento de texto (`type: "text", text: "…"`) ou bloco inteiro (`type: "chart"` / `"table"` / `"researchers"` / `"productions"` / `"suggestions"`, `block: {…}`), com `index` crescente: a posição do bloco na resposta | Conforme texto é gerado ou blocos de dados são entregues, na ordem da resposta |
+| `content.delta` | Fragmento de texto (`type: "text", text: "…"`) ou bloco inteiro (`type: "chart"` / `"table"` / `"researchers"` / `"productions"` / `"research_groups"` / `"graduate_programs"` / `"suggestions"`, `block: {…}`), com `index` crescente: a posição do bloco na resposta | Conforme texto é gerado ou blocos de dados são entregues, na ordem da resposta |
 | `message.assistant` | `MessagePublic` da resposta, **já persistida** | Ao final |
 | `error` | `{"detail": "…"}` | Se o modelo falhar depois de iniciado o stream; nada é gravado |
 

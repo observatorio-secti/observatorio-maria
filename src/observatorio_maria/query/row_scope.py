@@ -24,8 +24,15 @@ _ACRONYMS_SQL = ', '.join(
 )
 
 
-def _institution_filter(alias: str) -> str:
+def _institution_filter(alias: str, *, portable: bool = False) -> str:
     # Mesmo critério de shared/database/src/simcc.ts no ODA.
+    if portable:
+        return (
+            f'{alias}.sigla IN ({_ACRONYMS_SQL}) OR '
+            f"LOWER({alias}.sigla) LIKE 'ifba -%' OR "
+            f"({alias}.sigla = 'FIOCRUZ' AND "
+            f"LOWER({alias}.nome) LIKE '%moniz%')"
+        )
     return (
         f'{alias}.sigla IN ({_ACRONYMS_SQL}) OR '
         f"{alias}.sigla ILIKE 'IFBA -%' OR "
@@ -40,18 +47,25 @@ def _qualified_prefix(source: exp.Table, *, federated: bool) -> str:
     return schema_name
 
 
-def _eligible_group(alias: str, prefix: str = 'public') -> str:
+def oda_eligible_group_sql(
+    alias: str, prefix: str = 'public', *, portable: bool = False
+) -> str:
+    """Predicado SQL que restringe `grupo_pesquisa` ao recorte SIMCC."""
     # PostgreSQL guarda o valor mapeado pelo Prisma: `sede`, não `SEDE`.
     return (
         'EXISTS ('
-        f'SELECT 1 FROM {prefix}.grupo_pesquisa_instituicao AS scope_gpi '
-        f'JOIN {prefix}.instituicao AS scope_inst '
+        f'SELECT 1 FROM {prefix}grupo_pesquisa_instituicao AS scope_gpi '
+        f'JOIN {prefix}instituicao AS scope_inst '
         'ON scope_inst.id = scope_gpi.instituicao_id '
         f'WHERE scope_gpi.grupo_id = {alias}.id '
         "AND scope_gpi.tipo_relacao = 'sede' "
-        f'AND ({_institution_filter("scope_inst")})'
+        f'AND ({_institution_filter("scope_inst", portable=portable)})'
         ')'
     )
+
+
+def _eligible_group(alias: str, prefix: str = 'public') -> str:
+    return oda_eligible_group_sql(alias, f'{prefix}.')
 
 
 def _eligible_line(alias: str, prefix: str = 'public') -> str:

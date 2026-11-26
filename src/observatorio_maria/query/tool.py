@@ -23,9 +23,13 @@ from observatorio_maria.catalog.links import load_links
 from observatorio_maria.catalog.sync import load_entities
 from observatorio_maria.models import CatalogDataSource
 from observatorio_maria.query.cards import (
+    GRADUATE_PROGRAM_ID_COLUMNS,
     PRODUCTION_ID_COLUMNS,
+    RESEARCH_GROUP_ID_COLUMNS,
     RESEARCHER_ID_COLUMNS,
+    hydrate_graduate_programs,
     hydrate_productions,
+    hydrate_research_groups,
     hydrate_researchers,
 )
 from observatorio_maria.query.errors import QueryValidationError
@@ -485,6 +489,40 @@ class ShowProductionsInput(BaseModel):
         description=(
             'Nome da coluna com o id ou canonical_id da produção. Se '
             'omitido, deduz automaticamente do resultado.'
+        ),
+    )
+
+
+class ShowResearchGroupsInput(BaseModel):
+    result_id: str = Field(
+        description='Identificador do resultado da consulta (ex.: "r1").'
+    )
+    title: str | None = Field(
+        default=None,
+        description='Título opcional do bloco de grupos de pesquisa.',
+    )
+    id_column: str | None = Field(
+        default=None,
+        description=(
+            'Nome da coluna com o id ou dgp_id do grupo de pesquisa. Se '
+            'omitido, deduz automaticamente do resultado.'
+        ),
+    )
+
+
+class ShowGraduateProgramsInput(BaseModel):
+    result_id: str = Field(
+        description='Identificador do resultado da consulta (ex.: "r1").'
+    )
+    title: str | None = Field(
+        default=None,
+        description='Título opcional do bloco de programas de pós-graduação.',
+    )
+    id_column: str | None = Field(
+        default=None,
+        description=(
+            'Nome da coluna com o graduate_program_id, id ou code do '
+            'programa. Se omitido, deduz automaticamente do resultado.'
         ),
     )
 
@@ -1365,6 +1403,103 @@ class QueryRunner:
         self.pending_blocks.append(mask_value(block))
         return {'status': 'ok', 'block_index': len(self.pending_blocks)}
 
+    async def _show_hydrated_cards(  # noqa: PLR0913
+        self,
+        *,
+        result_id: str,
+        title: str | None,
+        id_column: str | None,
+        id_candidates: tuple[str, ...],
+        entity_label: str,
+        datasource_id: str,
+        block_type: str,
+        hydrator: Callable[..., Awaitable[list[Any]]],
+        empty_message: str,
+    ) -> dict[str, Any]:
+        result, raw_ids, err = _prepare_card_hydration(
+            self.result_store,
+            result_id,
+            id_column,
+            id_candidates,
+            entity_label,
+        )
+        if err or not result or not raw_ids:
+            return {'error': err or 'Erro na extração de identificadores.'}
+
+        datasource = await self.session.get(CatalogDataSource, datasource_id)
+        if not datasource or not datasource.enabled:
+            return {
+                'error': (
+                    f"Fonte de dados '{datasource_id}' não está disponível "
+                    f'para hidratação de {entity_label}.'
+                )
+            }
+
+        try:
+            engine = await self._get_engine(datasource)
+            schema = datasource.schemas[0] if datasource.schemas else 'public'
+            cards = await hydrator(engine, schema, raw_ids)
+        except Exception as exc:  # noqa: BLE001
+            return {'error': f'Erro ao hidratar {entity_label}: {exc}'}
+
+        if not cards:
+            return {'error': empty_message}
+
+        block = {
+            'type': block_type,
+            'title': title,
+            block_type: [c.model_dump() for c in cards],
+            'total': len(cards),
+            'truncated': result.truncated or len(cards) < len(raw_ids),
+            'origin': result.origin,
+        }
+        self.pending_blocks.append(mask_value(block))
+        return {'status': 'ok', 'block_index': len(self.pending_blocks)}
+
+    async def show_research_groups(
+        self,
+        result_id: str,
+        title: str | None = None,
+        id_column: str | None = None,
+    ) -> dict[str, Any]:
+        """Gera cards de grupos de pesquisa do ODA a partir de um resultado."""
+        return await self._show_hydrated_cards(
+            result_id=result_id,
+            title=title,
+            id_column=id_column,
+            id_candidates=RESEARCH_GROUP_ID_COLUMNS,
+            entity_label='grupo de pesquisa',
+            datasource_id='oda',
+            block_type='research_groups',
+            hydrator=hydrate_research_groups,
+            empty_message=(
+                'Nenhum grupo de pesquisa do recorte SIMCC encontrado no ODA '
+                'a partir dos identificadores informados.'
+            ),
+        )
+
+    async def show_graduate_programs(
+        self,
+        result_id: str,
+        title: str | None = None,
+        id_column: str | None = None,
+    ) -> dict[str, Any]:
+        """Gera cards de programas de pós-graduação do Simcc."""
+        return await self._show_hydrated_cards(
+            result_id=result_id,
+            title=title,
+            id_column=id_column,
+            id_candidates=GRADUATE_PROGRAM_ID_COLUMNS,
+            entity_label='programa de pós-graduação',
+            datasource_id='simcc',
+            block_type='graduate_programs',
+            hydrator=hydrate_graduate_programs,
+            empty_message=(
+                'Nenhum programa de pós-graduação encontrado no Simcc a '
+                'partir dos identificadores informados.'
+            ),
+        )
+
     def build_query_tools(
         self, *, across_sources: bool = False
     ) -> list[StructuredTool]:
@@ -1444,6 +1579,26 @@ class QueryRunner:
                     'dados completos automaticamente.'
                 ),
                 args_schema=ShowProductionsInput,
+            ),
+            StructuredTool.from_function(
+                coroutine=self.show_research_groups,
+                name='show_research_groups',
+                description=(
+                    'Gera cards ricos de grupos de pesquisa do ODA (recorte '
+                    'SIMCC) a partir de um resultado prévio com id, grupo_id '
+                    'ou dgp_id. O servidor hidrata os dados automaticamente.'
+                ),
+                args_schema=ShowResearchGroupsInput,
+            ),
+            StructuredTool.from_function(
+                coroutine=self.show_graduate_programs,
+                name='show_graduate_programs',
+                description=(
+                    'Gera cards ricos de programas de pós-graduação do Simcc '
+                    'a partir de um resultado prévio com graduate_program_id, '
+                    'id ou code. O servidor hidrata os dados automaticamente.'
+                ),
+                args_schema=ShowGraduateProgramsInput,
             ),
         ]
 

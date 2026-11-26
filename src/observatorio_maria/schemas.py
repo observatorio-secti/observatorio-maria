@@ -353,12 +353,102 @@ class ProductionsBlock(BaseModel):
     origin: BlockOrigin | None = None
 
 
+class ResearchGroupInstitution(BaseModel):
+    institution_id: str | None = None
+    institution_name: str | None = None
+    institution_acronym: str | None = None
+    unit: str | None = None
+    unit_uf: str | None = None
+
+
+class ResearchGroupLeader(BaseModel):
+    name: str
+    lattes_id: str | None = None
+
+
+class ResearchGroupMetrics(BaseModel):
+    members_count: int = 0
+    leaders_count: int = 0
+    lines_count: int = 0
+
+
+class ResearchGroupCard(BaseModel):
+    id: str
+    dgp_id: str | None = None
+    name: str
+    status: str | None = None
+    formation_year: int | None = None
+    area: str | None = None
+    repercussion: str | None = None
+    city: str | None = None
+    state: str | None = None
+    institution: ResearchGroupInstitution | None = None
+    leaders: list[ResearchGroupLeader] = Field(default_factory=list)
+    research_lines: list[str] = Field(default_factory=list)
+    sectors: list[str] = Field(default_factory=list)
+    metrics: ResearchGroupMetrics = Field(default_factory=ResearchGroupMetrics)
+
+
+class ResearchGroupsBlock(BaseModel):
+    type: Literal['research_groups'] = 'research_groups'
+    title: str | None = None
+    research_groups: list[ResearchGroupCard]
+    total: int = 0
+    truncated: bool = Field(
+        default=False,
+        description='O resultado foi cortado pelo limite de linhas.',
+    )
+    origin: BlockOrigin | None = None
+
+
+class GraduateProgramInstitution(BaseModel):
+    institution_id: str | None = None
+    institution_name: str | None = None
+    institution_acronym: str | None = None
+
+
+class GraduateProgramMetrics(BaseModel):
+    researchers_count: int = 0
+
+
+class GraduateProgramCard(BaseModel):
+    id: str
+    code: str | None = None
+    name: str
+    acronym: str | None = None
+    area: str | None = None
+    basic_area: str | None = None
+    modality: str | None = None
+    level: str | None = None
+    rating: str | None = None
+    city: str | None = None
+    state: str | None = None
+    institution: GraduateProgramInstitution | None = None
+    metrics: GraduateProgramMetrics = Field(
+        default_factory=GraduateProgramMetrics
+    )
+
+
+class GraduateProgramsBlock(BaseModel):
+    type: Literal['graduate_programs'] = 'graduate_programs'
+    title: str | None = None
+    graduate_programs: list[GraduateProgramCard]
+    total: int = 0
+    truncated: bool = Field(
+        default=False,
+        description='O resultado foi cortado pelo limite de linhas.',
+    )
+    origin: BlockOrigin | None = None
+
+
 ContentBlock = Annotated[
     TextBlock
     | ChartBlock
     | TableBlock
     | ResearchersBlock
     | ProductionsBlock
+    | ResearchGroupsBlock
+    | GraduateProgramsBlock
     | SuggestionsBlock,
     Field(discriminator='type'),
 ]
@@ -410,7 +500,14 @@ class ContentDeltaPublic(BaseModel):
 
     index: int
     type: Literal[
-        'text', 'chart', 'table', 'researchers', 'productions', 'suggestions'
+        'text',
+        'chart',
+        'table',
+        'researchers',
+        'productions',
+        'research_groups',
+        'graduate_programs',
+        'suggestions',
     ] = 'text'
     text: str | None = None
     block: dict[str, Any] | None = None

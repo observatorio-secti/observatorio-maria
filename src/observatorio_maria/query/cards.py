@@ -7,14 +7,25 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from observatorio_maria.query.row_scope import (
+    _institution_filter,
+    oda_eligible_group_sql,
+)
 from observatorio_maria.query.sanitization import sanitize_untrusted_text
 from observatorio_maria.schemas import (
+    GraduateProgramCard,
+    GraduateProgramInstitution,
+    GraduateProgramMetrics,
     ProductionAuthor,
     ProductionCard,
     ProductionDetails,
     ResearcherAffiliation,
     ResearcherCard,
     ResearcherMetrics,
+    ResearchGroupCard,
+    ResearchGroupInstitution,
+    ResearchGroupLeader,
+    ResearchGroupMetrics,
 )
 
 MAX_CARDS = 20
@@ -26,6 +37,8 @@ PRODUCTION_ID_COLUMNS = (
     'production_id',
     'bibliographic_production_id',
 )
+RESEARCH_GROUP_ID_COLUMNS = ('id', 'grupo_id', 'group_id', 'dgp_id')
+GRADUATE_PROGRAM_ID_COLUMNS = ('graduate_program_id', 'id', 'code')
 
 CNPQ_PHOTO_URL_TEMPLATE = (
     'http://servicosweb.cnpq.br/wsprest/sp/prest/padrao/obterFoto/{lattes_id}'
@@ -753,5 +766,512 @@ async def hydrate_productions(
         if ident in prods_map and ident not in seen:
             seen.add(ident)
             ordered.append(prods_map[ident])
+
+    return ordered
+
+
+# --- Grupos de pesquisa (ODA · SIMCC) ----------------------------------------
+
+
+def _dedup_clean_ids(identifiers: list[str]) -> list[str]:
+    clean_ids: list[str] = []
+    for item in identifiers:
+        s = _clean_str(item)
+        if s and s not in clean_ids:
+            clean_ids.append(s)
+        if len(clean_ids) >= MAX_CARDS:
+            break
+    return clean_ids
+
+
+def _sanitize_optional(val: Any) -> str | None:
+    cleaned = _clean_str(val)
+    return sanitize_untrusted_text(cleaned) if cleaned else None
+
+
+async def _fetch_group_records(
+    conn: Any, prefix: str, ids: list[str]
+) -> list[dict[str, Any]]:
+    scope_sql = oda_eligible_group_sql('gp', prefix, portable=True)
+    queries = [
+        f'''
+        SELECT
+            CAST(gp.id AS TEXT) AS id,
+            CAST(gp.dgp_id AS TEXT) AS dgp_id,
+            gp.nome,
+            gp.situacao,
+            gp.ano_formacao,
+            gp.area_predominante,
+            gp.repercussao,
+            gp.cidade,
+            gp.uf
+        FROM {prefix}grupo_pesquisa gp
+        WHERE (
+            CAST(gp.id AS TEXT) IN :ids OR CAST(gp.dgp_id AS TEXT) IN :ids
+        )
+        AND {scope_sql}
+        ''',
+        f'''
+        SELECT
+            CAST(gp.id AS TEXT) AS id,
+            CAST(gp.dgp_id AS TEXT) AS dgp_id,
+            gp.nome,
+            gp.situacao
+        FROM {prefix}grupo_pesquisa gp
+        WHERE (
+            CAST(gp.id AS TEXT) IN :ids OR CAST(gp.dgp_id AS TEXT) IN :ids
+        )
+        AND {scope_sql}
+        ''',
+        f'''
+        SELECT
+            CAST(gp.id AS TEXT) AS id,
+            gp.nome,
+            gp.situacao
+        FROM {prefix}grupo_pesquisa gp
+        WHERE CAST(gp.id AS TEXT) IN :ids
+        AND {scope_sql}
+        ''',
+    ]
+    for q_sql in queries:
+        try:
+            stmt = text(q_sql).bindparams(bindparam('ids', expanding=True))
+            cursor = await conn.execute(stmt, {'ids': ids})
+            return [dict(row) for row in cursor.mappings().all()]
+        except (OperationalError, DBAPIError, SQLAlchemyError):
+            continue
+    return []
+
+
+async def _fetch_group_institutions(
+    conn: Any, prefix: str, gids: list[str], target: dict[str, dict[str, Any]]
+) -> None:
+    inst_filter = _institution_filter('i', portable=True)
+    queries = [
+        f'''
+        SELECT
+            CAST(gpi.grupo_id AS TEXT) AS grupo_id,
+            CAST(i.id AS TEXT) AS institution_id,
+            i.nome AS institution_name,
+            i.sigla AS institution_acronym,
+            gpi.unidade AS unit,
+            gpi.unidade_uf AS unit_uf
+        FROM {prefix}grupo_pesquisa_instituicao gpi
+        JOIN {prefix}instituicao i ON i.id = gpi.instituicao_id
+        WHERE CAST(gpi.grupo_id AS TEXT) IN :gids
+        AND gpi.tipo_relacao = 'sede'
+        AND ({inst_filter})
+        ''',
+        f'''
+        SELECT
+            CAST(gpi.grupo_id AS TEXT) AS grupo_id,
+            CAST(i.id AS TEXT) AS institution_id,
+            i.nome AS institution_name,
+            i.sigla AS institution_acronym
+        FROM {prefix}grupo_pesquisa_instituicao gpi
+        JOIN {prefix}instituicao i ON i.id = gpi.instituicao_id
+        WHERE CAST(gpi.grupo_id AS TEXT) IN :gids
+        AND gpi.tipo_relacao = 'sede'
+        AND ({inst_filter})
+        ''',
+    ]
+    for q_sql in queries:
+        try:
+            stmt = text(q_sql).bindparams(bindparam('gids', expanding=True))
+            cursor = await conn.execute(stmt, {'gids': gids})
+            for row in cursor.mappings().all():
+                gid = str(row['grupo_id'])
+                if gid not in target or target[gid]['institution'] is not None:
+                    continue
+                target[gid]['institution'] = ResearchGroupInstitution(
+                    institution_id=_clean_str(row.get('institution_id')),
+                    institution_name=_sanitize_optional(
+                        row.get('institution_name')
+                    ),
+                    institution_acronym=_sanitize_optional(
+                        row.get('institution_acronym')
+                    ),
+                    unit=_sanitize_optional(row.get('unit')),
+                    unit_uf=_sanitize_optional(row.get('unit_uf')),
+                )
+            return
+        except (OperationalError, DBAPIError, SQLAlchemyError):
+            continue
+
+
+async def _fetch_group_members_and_leaders(
+    conn: Any, prefix: str, gids: list[str], target: dict[str, dict[str, Any]]
+) -> None:
+    try:
+        sql_count = text(
+            f'''
+            SELECT
+                CAST(mg.grupo_id AS TEXT) AS grupo_id,
+                COUNT(DISTINCT mg.pesquisador_id) AS members_count
+            FROM {prefix}membro_grupo mg
+            WHERE CAST(mg.grupo_id AS TEXT) IN :gids
+            GROUP BY mg.grupo_id
+            '''
+        ).bindparams(bindparam('gids', expanding=True))
+        cursor = await conn.execute(sql_count, {'gids': gids})
+        for row in cursor.mappings().all():
+            gid = str(row['grupo_id'])
+            if gid in target:
+                target[gid]['members_count'] = (
+                    _clean_int(row.get('members_count')) or 0
+                )
+    except (OperationalError, DBAPIError, SQLAlchemyError):
+        pass
+
+    try:
+        sql_leaders = text(
+            f'''
+            SELECT DISTINCT
+                CAST(mg.grupo_id AS TEXT) AS grupo_id,
+                p.nome AS leader_name,
+                CAST(p.lattes_id AS TEXT) AS lattes_id
+            FROM {prefix}membro_grupo mg
+            JOIN {prefix}pesquisador p ON p.id = mg.pesquisador_id
+            WHERE CAST(mg.grupo_id AS TEXT) IN :gids
+            AND LOWER(COALESCE(CAST(mg.e_lider AS TEXT), ''))
+                IN ('true', 't', '1', 'sim', 's')
+            ORDER BY p.nome
+            '''
+        ).bindparams(bindparam('gids', expanding=True))
+        cursor = await conn.execute(sql_leaders, {'gids': gids})
+        for row in cursor.mappings().all():
+            gid = str(row['grupo_id'])
+            if gid not in target:
+                continue
+            name = _sanitize_optional(row.get('leader_name'))
+            if name:
+                target[gid]['leaders'].append(
+                    ResearchGroupLeader(
+                        name=name,
+                        lattes_id=_sanitize_optional(row.get('lattes_id')),
+                    )
+                )
+    except (OperationalError, DBAPIError, SQLAlchemyError):
+        pass
+
+
+async def _fetch_group_lines_and_sectors(
+    conn: Any, prefix: str, gids: list[str], target: dict[str, dict[str, Any]]
+) -> None:
+    try:
+        sql_lines = text(
+            f'''
+            SELECT DISTINCT
+                CAST(lp.grupo_id AS TEXT) AS grupo_id,
+                lp.titulo AS line_title
+            FROM {prefix}linha_pesquisa lp
+            WHERE CAST(lp.grupo_id AS TEXT) IN :gids
+            ORDER BY lp.titulo
+            '''
+        ).bindparams(bindparam('gids', expanding=True))
+        cursor = await conn.execute(sql_lines, {'gids': gids})
+        for row in cursor.mappings().all():
+            gid = str(row['grupo_id'])
+            if gid not in target:
+                continue
+            title = _sanitize_optional(row.get('line_title'))
+            if title and title not in target[gid]['research_lines']:
+                target[gid]['research_lines'].append(title)
+    except (OperationalError, DBAPIError, SQLAlchemyError):
+        pass
+
+    try:
+        sql_sectors = text(
+            f'''
+            SELECT DISTINCT
+                CAST(lp.grupo_id AS TEXT) AS grupo_id,
+                sa.nome AS sector_name
+            FROM {prefix}linha_pesquisa lp
+            JOIN {prefix}linha_pesquisa_setor_aplicacao lpsa
+                ON lpsa.linha_pesquisa_id = lp.id
+            JOIN {prefix}setor_aplicacao sa
+                ON sa.id = lpsa.setor_aplicacao_id
+            WHERE CAST(lp.grupo_id AS TEXT) IN :gids
+            ORDER BY sa.nome
+            '''
+        ).bindparams(bindparam('gids', expanding=True))
+        cursor = await conn.execute(sql_sectors, {'gids': gids})
+        for row in cursor.mappings().all():
+            gid = str(row['grupo_id'])
+            if gid not in target:
+                continue
+            sector = _sanitize_optional(row.get('sector_name'))
+            if sector and sector not in target[gid]['sectors']:
+                target[gid]['sectors'].append(sector)
+    except (OperationalError, DBAPIError, SQLAlchemyError):
+        pass
+
+
+async def hydrate_research_groups(
+    engine: AsyncEngine,
+    schema: str,
+    identifiers: list[str],
+) -> list[ResearchGroupCard]:
+    """Hidrata até MAX_CARDS grupos de pesquisa do ODA no recorte SIMCC."""
+    clean_ids = _dedup_clean_ids(identifiers)
+    if not clean_ids:
+        return []
+
+    backend = engine.url.get_backend_name()
+    prefix = f'"{schema}".' if backend == 'postgresql' and schema else ''
+
+    target: dict[str, dict[str, Any]] = {}
+    dgp_map: dict[str, str] = {}
+
+    async with engine.connect() as conn:
+        rows = await _fetch_group_records(conn, prefix, clean_ids)
+        for row in rows:
+            gid = str(row['id'])
+            dgp_id = _clean_str(row.get('dgp_id'))
+            name = _sanitize_optional(row.get('nome'))
+            if not name:
+                continue
+            target[gid] = {
+                'id': gid,
+                'dgp_id': sanitize_untrusted_text(dgp_id) if dgp_id else None,
+                'name': name,
+                'status': _sanitize_optional(row.get('situacao')),
+                'formation_year': _clean_int(row.get('ano_formacao')),
+                'area': _sanitize_optional(row.get('area_predominante')),
+                'repercussion': _sanitize_optional(row.get('repercussao')),
+                'city': _sanitize_optional(row.get('cidade')),
+                'state': _sanitize_optional(row.get('uf')),
+                'institution': None,
+                'leaders': [],
+                'research_lines': [],
+                'sectors': [],
+                'members_count': 0,
+            }
+            if dgp_id:
+                dgp_map[dgp_id] = gid
+
+        gids = list(target.keys())
+        if not gids:
+            return []
+
+        await _fetch_group_institutions(conn, prefix, gids, target)
+        await _fetch_group_members_and_leaders(conn, prefix, gids, target)
+        await _fetch_group_lines_and_sectors(conn, prefix, gids, target)
+
+    ordered: list[ResearchGroupCard] = []
+    seen: set[str] = set()
+    for ident in clean_ids:
+        gid = ident if ident in target else dgp_map.get(ident)
+        if not gid or gid in seen:
+            continue
+        seen.add(gid)
+        data = target[gid]
+        leaders = data['leaders']
+        lines = data['research_lines']
+        ordered.append(
+            ResearchGroupCard(
+                id=data['id'],
+                dgp_id=data['dgp_id'],
+                name=data['name'],
+                status=data['status'],
+                formation_year=data['formation_year'],
+                area=data['area'],
+                repercussion=data['repercussion'],
+                city=data['city'],
+                state=data['state'],
+                institution=data['institution'],
+                leaders=leaders,
+                research_lines=lines,
+                sectors=data['sectors'],
+                metrics=ResearchGroupMetrics(
+                    members_count=data['members_count'],
+                    leaders_count=len(leaders),
+                    lines_count=len(lines),
+                ),
+            )
+        )
+
+    return ordered
+
+
+# --- Programas de pós-graduação (Simcc) --------------------------------------
+
+
+async def _fetch_program_records(
+    conn: Any, prefix: str, ids: list[str]
+) -> list[dict[str, Any]]:
+    queries = [
+        f'''
+        SELECT
+            CAST(gp.graduate_program_id AS TEXT) AS id,
+            CAST(gp.code AS TEXT) AS code,
+            gp.name,
+            gp.acronym,
+            gp.area,
+            gp.basic_area,
+            gp.modality,
+            gp.type AS level,
+            CAST(gp.rating AS TEXT) AS rating,
+            gp.city,
+            gp.state,
+            CAST(i.id AS TEXT) AS institution_id,
+            i.name AS institution_name,
+            i.acronym AS institution_acronym
+        FROM {prefix}graduate_program gp
+        LEFT JOIN {prefix}institution i ON i.id = gp.institution_id
+        WHERE CAST(gp.graduate_program_id AS TEXT) IN :ids
+           OR CAST(gp.code AS TEXT) IN :ids
+        ''',
+        f'''
+        SELECT
+            CAST(gp.graduate_program_id AS TEXT) AS id,
+            CAST(gp.code AS TEXT) AS code,
+            gp.name,
+            gp.acronym,
+            gp.area,
+            gp.modality,
+            gp.type AS level,
+            CAST(gp.rating AS TEXT) AS rating
+        FROM {prefix}graduate_program gp
+        WHERE CAST(gp.graduate_program_id AS TEXT) IN :ids
+           OR CAST(gp.code AS TEXT) IN :ids
+        ''',
+        f'''
+        SELECT
+            CAST(gp.graduate_program_id AS TEXT) AS id,
+            gp.name,
+            gp.acronym
+        FROM {prefix}graduate_program gp
+        WHERE CAST(gp.graduate_program_id AS TEXT) IN :ids
+        ''',
+    ]
+    for q_sql in queries:
+        try:
+            stmt = text(q_sql).bindparams(bindparam('ids', expanding=True))
+            cursor = await conn.execute(stmt, {'ids': ids})
+            return [dict(row) for row in cursor.mappings().all()]
+        except (OperationalError, DBAPIError, SQLAlchemyError):
+            continue
+    return []
+
+
+async def _fetch_program_researcher_counts(
+    conn: Any, prefix: str, pids: list[str]
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    try:
+        sql = text(
+            f'''
+            SELECT
+                CAST(gpr.graduate_program_id AS TEXT) AS program_id,
+                COUNT(DISTINCT gpr.researcher_id) AS researchers_count
+            FROM {prefix}graduate_program_researcher gpr
+            WHERE CAST(gpr.graduate_program_id AS TEXT) IN :pids
+            GROUP BY gpr.graduate_program_id
+            '''
+        ).bindparams(bindparam('pids', expanding=True))
+        cursor = await conn.execute(sql, {'pids': pids})
+        for row in cursor.mappings().all():
+            pid = str(row['program_id'])
+            counts[pid] = _clean_int(row.get('researchers_count')) or 0
+    except (OperationalError, DBAPIError, SQLAlchemyError):
+        pass
+    return counts
+
+
+def _program_record_entry(row: dict[str, Any]) -> dict[str, Any] | None:
+    name = _sanitize_optional(row.get('name'))
+    if not name:
+        return None
+    inst_id = _clean_str(row.get('institution_id'))
+    inst_name = _sanitize_optional(row.get('institution_name'))
+    inst_acronym = _sanitize_optional(row.get('institution_acronym'))
+    institution = (
+        GraduateProgramInstitution(
+            institution_id=inst_id,
+            institution_name=inst_name,
+            institution_acronym=inst_acronym,
+        )
+        if (inst_id or inst_name or inst_acronym)
+        else None
+    )
+    code = _clean_str(row.get('code'))
+    return {
+        'id': str(row['id']),
+        'code': sanitize_untrusted_text(code) if code else None,
+        'name': name,
+        'acronym': _sanitize_optional(row.get('acronym')),
+        'area': _sanitize_optional(row.get('area')),
+        'basic_area': _sanitize_optional(row.get('basic_area')),
+        'modality': _sanitize_optional(row.get('modality')),
+        'level': _sanitize_optional(row.get('level')),
+        'rating': _sanitize_optional(row.get('rating')),
+        'city': _sanitize_optional(row.get('city')),
+        'state': _sanitize_optional(row.get('state')),
+        'institution': institution,
+    }
+
+
+def _build_graduate_program_card(
+    data: dict[str, Any], researchers_count: int
+) -> GraduateProgramCard:
+    return GraduateProgramCard(
+        id=data['id'],
+        code=data['code'],
+        name=data['name'],
+        acronym=data['acronym'],
+        area=data['area'],
+        basic_area=data['basic_area'],
+        modality=data['modality'],
+        level=data['level'],
+        rating=data['rating'],
+        city=data['city'],
+        state=data['state'],
+        institution=data['institution'],
+        metrics=GraduateProgramMetrics(researchers_count=researchers_count),
+    )
+
+
+async def hydrate_graduate_programs(
+    engine: AsyncEngine,
+    schema: str,
+    identifiers: list[str],
+) -> list[GraduateProgramCard]:
+    """Hidrata até MAX_CARDS programas de pós-graduação do Simcc."""
+    clean_ids = _dedup_clean_ids(identifiers)
+    if not clean_ids:
+        return []
+
+    backend = engine.url.get_backend_name()
+    prefix = f'"{schema}".' if backend == 'postgresql' and schema else ''
+
+    target: dict[str, dict[str, Any]] = {}
+    code_map: dict[str, str] = {}
+
+    async with engine.connect() as conn:
+        for row in await _fetch_program_records(conn, prefix, clean_ids):
+            entry = _program_record_entry(row)
+            if not entry:
+                continue
+            target[entry['id']] = entry
+            if entry['code']:
+                code_map[entry['code']] = entry['id']
+
+        pids = list(target.keys())
+        if not pids:
+            return []
+
+        counts = await _fetch_program_researcher_counts(conn, prefix, pids)
+
+    ordered: list[GraduateProgramCard] = []
+    seen: set[str] = set()
+    for ident in clean_ids:
+        pid = ident if ident in target else code_map.get(ident)
+        if not pid or pid in seen:
+            continue
+        seen.add(pid)
+        ordered.append(
+            _build_graduate_program_card(target[pid], counts.get(pid, 0))
+        )
 
     return ordered

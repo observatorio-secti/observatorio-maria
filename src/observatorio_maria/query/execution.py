@@ -173,6 +173,52 @@ def result_from_block(
             [p.get('id'), p.get('title'), p.get('type'), p.get('year')]
             for p in productions
         ]
+    elif block.get('type') == 'research_groups':
+        groups = block.get('research_groups') or []
+        keys = ['id', 'dgp_id', 'name', 'status', 'formation_year', 'area']
+        types = {
+            'id': 'string',
+            'dgp_id': 'string',
+            'name': 'string',
+            'status': 'string',
+            'formation_year': 'number',
+            'area': 'string',
+        }
+        row_values = [
+            [
+                g.get('id'),
+                g.get('dgp_id'),
+                g.get('name'),
+                g.get('status'),
+                g.get('formation_year'),
+                g.get('area'),
+            ]
+            for g in groups
+        ]
+    elif block.get('type') == 'graduate_programs':
+        programs = block.get('graduate_programs') or []
+        keys = ['id', 'code', 'name', 'acronym', 'level', 'rating', 'area']
+        types = {
+            'id': 'string',
+            'code': 'string',
+            'name': 'string',
+            'acronym': 'string',
+            'level': 'string',
+            'rating': 'string',
+            'area': 'string',
+        }
+        row_values = [
+            [
+                p.get('id'),
+                p.get('code'),
+                p.get('name'),
+                p.get('acronym'),
+                p.get('level'),
+                p.get('rating'),
+                p.get('area'),
+            ]
+            for p in programs
+        ]
     else:
         return None
     origin = block.get('origin') or {}

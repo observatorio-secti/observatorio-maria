@@ -218,6 +218,7 @@ def summarize_table(
 
 MAX_SUMMARY_RESEARCHER_NAMES = 5
 MAX_SUMMARY_PRODUCTION_TITLES = 3
+MAX_SUMMARY_CARD_NAMES = 5
 
 
 def summarize_researchers(
@@ -256,6 +257,42 @@ def summarize_productions(
     )
 
 
+def summarize_research_groups(
+    block: dict[str, Any], max_rows: int = 0, result_id: str = ''
+) -> str:
+    """Resume bloco de grupos de pesquisa para o histórico do modelo."""
+    title = block.get('title') or 'Grupos de pesquisa'
+    groups = block.get('research_groups') or []
+    names = [g.get('name', '') for g in groups if isinstance(g, dict)]
+    name_str = ', '.join(filter(None, names[:MAX_SUMMARY_CARD_NAMES]))
+    if len(names) > MAX_SUMMARY_CARD_NAMES:
+        name_str += f' e mais {len(names) - MAX_SUMMARY_CARD_NAMES}'
+    keys = ['id', 'dgp_id', 'name', 'status', 'formation_year', 'area']
+    reference = _history_reference(result_id, keys) if result_id else ''
+    return (
+        f'[Grupos de pesquisa: {title} | {reference}Amostra: {name_str} | '
+        f'Total: {len(groups)}]'
+    )
+
+
+def summarize_graduate_programs(
+    block: dict[str, Any], max_rows: int = 0, result_id: str = ''
+) -> str:
+    """Resume bloco de programas de pós-graduação para o histórico."""
+    title = block.get('title') or 'Programas de pós-graduação'
+    programs = block.get('graduate_programs') or []
+    names = [p.get('name', '') for p in programs if isinstance(p, dict)]
+    name_str = ', '.join(filter(None, names[:MAX_SUMMARY_CARD_NAMES]))
+    if len(names) > MAX_SUMMARY_CARD_NAMES:
+        name_str += f' e mais {len(names) - MAX_SUMMARY_CARD_NAMES}'
+    keys = ['id', 'code', 'name', 'acronym', 'level', 'rating', 'area']
+    reference = _history_reference(result_id, keys) if result_id else ''
+    return (
+        f'[Programas de pós-graduação: {title} | {reference}'
+        f'Amostra: {name_str} | Total: {len(programs)}]'
+    )
+
+
 def blocks_to_text(
     blocks: list[dict[str, Any]],
     max_rows: int = 0,
@@ -276,6 +313,14 @@ def blocks_to_text(
             parts.append(summarize_researchers(block, max_rows, next(ids)))
         elif btype == 'productions':
             parts.append(summarize_productions(block, max_rows, next(ids)))
+        elif btype == 'research_groups':
+            parts.append(
+                summarize_research_groups(block, max_rows, next(ids))
+            )
+        elif btype == 'graduate_programs':
+            parts.append(
+                summarize_graduate_programs(block, max_rows, next(ids))
+            )
         elif btype == 'suggestions':
             continue
         else:
@@ -311,6 +356,8 @@ def restore_history_results(
                 'table',
                 'researchers',
                 'productions',
+                'research_groups',
+                'graduate_programs',
             }:
                 result = result_from_block(block, next(ids))
                 if result:
@@ -817,19 +864,14 @@ class ChatService:
                 None,
             )
 
-        if tc_name == 'show_researchers':
-            res = await query_runner.show_researchers(
-                result_id=tc_args.get('result_id', ''),
-                title=tc_args.get('title'),
-                id_column=tc_args.get('id_column'),
-            )
-            return (
-                ToolMessage(content=json.dumps(res), tool_call_id=tc_id),
-                None,
-            )
-
-        if tc_name == 'show_productions':
-            res = await query_runner.show_productions(
+        card_tools = {
+            'show_researchers': query_runner.show_researchers,
+            'show_productions': query_runner.show_productions,
+            'show_research_groups': query_runner.show_research_groups,
+            'show_graduate_programs': query_runner.show_graduate_programs,
+        }
+        if tc_name in card_tools:
+            res = await card_tools[tc_name](
                 result_id=tc_args.get('result_id', ''),
                 title=tc_args.get('title'),
                 id_column=tc_args.get('id_column'),
