@@ -10,14 +10,12 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
 
 import pytest
 import sqlglot
 from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
 
 from observatorio_maria.catalog import observed
-from observatorio_maria.catalog.links import ResolvedLink
 from observatorio_maria.catalog.observed import _read_distinct  # noqa: PLC2701
 from observatorio_maria.catalog.yaml_io import load_catalog_file
 from observatorio_maria.models import (
@@ -28,13 +26,16 @@ from observatorio_maria.models import (
 from observatorio_maria.query.errors import QueryValidationError
 from observatorio_maria.query.execution import ResultStore
 from observatorio_maria.query.federated_validator import (
-    build_federated_schema,
     validate_federated_query,
 )
+from observatorio_maria.query.row_scope import oda_eligible_group_sql
 from observatorio_maria.query.tool import QueryRunner
 from observatorio_maria.query.validator import (
     build_query_schema,
     validate_query,
+)
+from tests.oda_helpers import (
+    federated_oda_schema as _federated_oda_schema,
 )
 
 
@@ -47,7 +48,13 @@ class OdaScopeTests(unittest.TestCase):
         self.db.create_function(
             'translate',
             3,
-            lambda value, a, b: value.translate(str.maketrans(a, b)),
+            lambda value, a, b: (
+                value.translate(str.maketrans(a, b)) if value is not None
+                else None
+            ),
+        )
+        self.db.create_function(
+            'lower', 1, lambda v: v.lower() if v is not None else None
         )
         self.entities = []
         for item in document.entities:
@@ -206,7 +213,7 @@ class OdaScopeTests(unittest.TestCase):
     def test_hidden_and_non_searchable_columns_remain_blocked(self):
         for sql in (
             'SELECT email FROM public.grupo_pesquisa',
-            'SELECT id FROM public.producao',
+            'SELECT id FROM public.pipeline_log_item',
             'SELECT gp.id FROM public.grupo_pesquisa gp '
             "WHERE MATCH_TEXT(gp.id, 'g1')",
         ):
@@ -398,111 +405,6 @@ class OdaScopeTests(unittest.TestCase):
             assert Path(filename).is_file()
 
 
-def _federated_oda_schema(*, aggregate_group_name=False):
-    document = load_catalog_file(Path('catalog/oda.yaml'))
-    enums_map = {
-        ('grupo_pesquisa', 'situacao'): ['certificado', 'excluido'],
-        ('grupo_pesquisa_instituicao', 'tipo_relacao'): ['sede', 'parceira'],
-        ('pesquisador', 'tipo'): ['pesquisador', 'estudante'],
-        ('pesquisador', 'formacao_academica'): ['doutorado', 'mestrado'],
-    }
-    oda_entities = []
-    for item in document.entities:
-        entity = CatalogEntity(
-            datasource_id='oda',
-            schema_name='public',
-            name=item.name,
-            visible=True,
-            queryable=True,
-            present=True,
-        )
-        for col in item.columns:
-            access = (
-                'aggregate'
-                if (
-                    aggregate_group_name
-                    and item.name == 'grupo_pesquisa'
-                    and col.name == 'nome'
-                )
-                else 'full'
-            )
-            entity.columns.append(
-                CatalogColumn(
-                    entity_id=entity.id,
-                    name=col.name,
-                    visible=True,
-                    present=True,
-                    searchable=col.searchable,
-                    access=access,
-                    enum_values=enums_map.get(
-                        (item.name.lower(), col.name.lower())
-                    ),
-                )
-            )
-        oda_entities.append(entity)
-
-    simcc_researcher = CatalogEntity(
-        datasource_id='simcc',
-        schema_name='public',
-        name='researcher',
-        visible=True,
-        queryable=True,
-        present=True,
-    )
-    simcc_researcher.columns = [
-        CatalogColumn(
-            entity_id=simcc_researcher.id,
-            name='id',
-            visible=True,
-            present=True,
-        ),
-        CatalogColumn(
-            entity_id=simcc_researcher.id,
-            name='lattes_id',
-            visible=True,
-            present=True,
-        ),
-        CatalogColumn(
-            entity_id=simcc_researcher.id,
-            name='name',
-            visible=True,
-            present=True,
-            searchable=True,
-        ),
-    ]
-    link = ResolvedLink(
-        id=uuid4(),
-        from_datasource_id='oda',
-        from_entity='public.pesquisador',
-        from_column='lattes_id',
-        to_datasource_id='simcc',
-        to_entity='public.researcher',
-        to_column='lattes_id',
-        description=None,
-        enabled=True,
-        active=True,
-    )
-    return build_federated_schema(
-        [
-            (
-                CatalogDataSource(
-                    id='oda', name='ODA', connection_env='ODA_DATABASE_URL'
-                ),
-                oda_entities,
-            ),
-            (
-                CatalogDataSource(
-                    id='simcc',
-                    name='Simcc',
-                    connection_env='SIMCC_DATABASE_URL',
-                ),
-                [simcc_researcher],
-            ),
-        ],
-        [link],
-    )
-
-
 def test_federated_oda_query_applies_simcc_scope_and_coverage():
     schema = _federated_oda_schema()
     result = validate_federated_query(
@@ -556,3 +458,17 @@ def test_federated_oda_query_rejects_undeclared_join_and_invalid_rules():
             'JOIN simcc.public.researcher r ON r.lattes_id = p.lattes_id',
             agg_schema,
         )
+
+
+def test_group_predicate_default_prefix_executes():
+    origin = OdaScopeTests()
+    origin.setUp()
+    try:
+        predicate = oda_eligible_group_sql('gp', portable=True)
+        rows = origin.db.execute(
+            f'SELECT gp.id FROM public.grupo_pesquisa gp '
+            f'WHERE {predicate} ORDER BY gp.id'
+        ).fetchall()
+        assert rows == [('g1',), ('g6',), ('g7',)]
+    finally:
+        origin.doCleanups()

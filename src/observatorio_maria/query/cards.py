@@ -7,9 +7,10 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from observatorio_maria.catalog.introspection import SourceUnavailableError
 from observatorio_maria.query.row_scope import (
-    _institution_filter,
     oda_eligible_group_sql,
+    oda_eligible_institution_link_sql,
 )
 from observatorio_maria.query.sanitization import sanitize_untrusted_text
 from observatorio_maria.schemas import (
@@ -491,20 +492,27 @@ async def _fetch_group_records(
         AND {scope_sql}
         ''',
     ]
+    last_error = None
     for q_sql in queries:
         try:
             stmt = text(q_sql).bindparams(bindparam('ids', expanding=True))
             cursor = await conn.execute(stmt, {'ids': ids})
             return [dict(row) for row in cursor.mappings().all()]
-        except (OperationalError, DBAPIError, SQLAlchemyError):
-            continue
-    return []
+        except (OperationalError, DBAPIError, SQLAlchemyError) as exc:
+            last_error = exc
+            # Encerra a transação de leitura abortada antes do fallback.
+            await conn.rollback()
+    raise SourceUnavailableError(
+        'Não foi possível consultar os grupos ODA.'
+    ) from last_error
 
 
 async def _fetch_group_institutions(
     conn: Any, prefix: str, gids: list[str], target: dict[str, dict[str, Any]]
 ) -> None:
-    inst_filter = _institution_filter('i', portable=True)
+    link_filter = oda_eligible_institution_link_sql(
+        'gpi', 'i', portable=True
+    )
     try:
         sql = text(
             f'''
@@ -515,8 +523,7 @@ async def _fetch_group_institutions(
             FROM {prefix}grupo_pesquisa_instituicao gpi
             JOIN {prefix}instituicao i ON i.id = gpi.instituicao_id
             WHERE CAST(gpi.grupo_id AS TEXT) IN :gids
-            AND gpi.tipo_relacao = 'sede'
-            AND ({inst_filter})
+            AND ({link_filter})
             '''
         ).bindparams(bindparam('gids', expanding=True))
         cursor = await conn.execute(sql, {'gids': gids})
