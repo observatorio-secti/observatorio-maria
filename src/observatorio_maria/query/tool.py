@@ -1,5 +1,6 @@
 """Ferramentas LangChain para consulta e apresentação de dados."""
 
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -1083,13 +1084,17 @@ class QueryRunner:
         self.pending_blocks.append(mask_value(table_block))
         return {'status': 'ok', 'block_index': len(self.pending_blocks)}
 
-    def _show_oda_researchers(self, result: QueryResult, title):
+    def _show_oda_table(self, result: QueryResult, title, id_column=None):
+        public_ids = {'lattes_id', 'dgp_id'}
         columns = [
             c for c in result.columns
-            if (c != 'id' and not c.endswith('_id')) or c == 'lattes_id'
+            if c.lower() in public_ids or (
+                c.lower() != 'id' and not c.lower().endswith('_id')
+                and (id_column is None or c.lower() != id_column.lower())
+            )
         ]
         if not columns:
-            return {'error': 'Inclua o nome do pesquisador na consulta ODA.'}
+            return {'error': 'Inclua campos descritivos na consulta ODA.'}
         # Os UUIDs ODA não identificam registros da fonte Simcc.
         return self.show_table(result.result_id, columns, title)
 
@@ -1102,7 +1107,7 @@ class QueryRunner:
         """Gera cards de pesquisadores a partir de um resultado prévio."""
         previous = self.result_store.get(result_id)
         if previous is not None and previous.source == 'oda':
-            return self._show_oda_researchers(previous, title)
+            return self._show_oda_table(previous, title, id_column)
         result, raw_ids, err = _prepare_card_hydration(
             self.result_store,
             result_id,
@@ -1359,7 +1364,10 @@ class QueryRunner:
         title: str | None = None,
         id_column: str | None = None,
     ) -> dict[str, Any]:
-        """Gera cards de produções a partir de um resultado prévio."""
+        """Gera cards Simcc ou tabela ODA a partir de um resultado prévio."""
+        previous = self.result_store.get(result_id)
+        if previous is not None and previous.source == 'oda':
+            return self._show_oda_table(previous, title, id_column)
         result, raw_ids, err = _prepare_card_hydration(
             self.result_store,
             result_id,
@@ -1442,6 +1450,16 @@ class QueryRunner:
             schema = datasource.schemas[0] if datasource.schemas else 'public'
             cards = await hydrator(engine, schema, raw_ids)
         except Exception as exc:  # noqa: BLE001
+            if datasource_id == 'oda':
+                logging.getLogger(__name__).warning(
+                    'Falha nos cards ODA (%s).', type(exc).__name__
+                )
+                return {
+                    'error': (
+                        'Não foi possível carregar os grupos de pesquisa '
+                        'do ODA. Verifique a disponibilidade da fonte.'
+                    )
+                }
             return {'error': f'Erro ao hidratar {entity_label}: {exc}'}
 
         if not cards:

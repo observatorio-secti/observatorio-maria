@@ -24,19 +24,68 @@ _ACRONYMS_SQL = ', '.join(
 )
 
 
-def _institution_filter(alias: str, *, portable: bool = False) -> str:
-    # Mesmo critério de shared/database/src/simcc.ts no ODA.
+def _case_insensitive_like(column: str, pattern: str, *, portable=False):
+    # Os padrões são constantes da política, não texto recebido do cliente.
     if portable:
-        return (
-            f'{alias}.sigla IN ({_ACRONYMS_SQL}) OR '
-            f"LOWER({alias}.sigla) LIKE 'ifba -%' OR "
-            f"({alias}.sigla = 'FIOCRUZ' AND "
-            f"LOWER({alias}.nome) LIKE '%moniz%')"
+        column = f'LOWER({column})'
+        pattern = pattern.lower()
+    operator = 'LIKE' if portable else 'ILIKE'
+    escaped = pattern.replace("'", "''")
+    return f"{column} {operator} '{escaped}'"
+
+
+def _institution_filter(alias: str, *, portable: bool = False) -> str:
+    # Instituições reconhecidas sem depender da unidade do vínculo.
+    def matches(column, pattern):
+        return _case_insensitive_like(
+            f'{alias}.{column}', pattern, portable=portable
         )
+
     return (
         f'{alias}.sigla IN ({_ACRONYMS_SQL}) OR '
-        f"{alias}.sigla ILIKE 'IFBA -%' OR "
-        f"({alias}.sigla = 'FIOCRUZ' AND {alias}.nome ILIKE '%Moniz%')"
+        f'{matches("sigla", "IFBA -%")} OR '
+        f"({alias}.sigla = 'FIOCRUZ' AND "
+        f'{matches("nome", "%Moniz%")}) OR '
+        f'{matches("sigla", "CIMATEC")} OR '
+        f'{matches("nome", "%SENAI CIMATEC%")} OR '
+        f'{matches("nome", "%Centro Integrado de Manufatura e Tecnologia%")}'
+    )
+
+
+def _cimatec_regional_filter(alias: str, *, portable=False) -> str:
+    acronym = _case_insensitive_like(
+        f'{alias}.sigla', 'SENAI/DR/BA', portable=portable
+    )
+    name = _case_insensitive_like(
+        f'{alias}.nome',
+        'SENAI - Departamento Regional da Bahia%',
+        portable=portable,
+    )
+    return f'({acronym} OR {name})'
+
+
+def _cimatec_unit_filter(alias: str, *, portable=False) -> str:
+    acronym = _case_insensitive_like(
+        f'{alias}.unidade', '%CIMATEC%', portable=portable
+    )
+    name = _case_insensitive_like(
+        f'{alias}.unidade',
+        '%Centro Integrado de Manufatura e Tecnologia%',
+        portable=portable,
+    )
+    return f'({acronym} OR {name})'
+
+
+def oda_eligible_institution_link_sql(
+    link_alias: str, institution_alias: str, *, portable=False
+) -> str:
+    """Sede SIMCC; SENAI regional exige unidade CIMATEC no mesmo vínculo."""
+    direct = _institution_filter(institution_alias, portable=portable)
+    regional = _cimatec_regional_filter(institution_alias, portable=portable)
+    unit = _cimatec_unit_filter(link_alias, portable=portable)
+    return (
+        f"{link_alias}.tipo_relacao = 'sede' AND "
+        f'(({direct}) OR ({regional} AND {unit}))'
     )
 
 
@@ -51,21 +100,19 @@ def oda_eligible_group_sql(
     alias: str, prefix: str = 'public', *, portable: bool = False
 ) -> str:
     """Predicado SQL que restringe `grupo_pesquisa` ao recorte SIMCC."""
-    # PostgreSQL guarda o valor mapeado pelo Prisma: `sede`, não `SEDE`.
+    prefix = f'{prefix.rstrip(".")}.' if prefix else ''
+    link = oda_eligible_institution_link_sql(
+        'scope_gpi', 'scope_inst', portable=portable
+    )
     return (
         'EXISTS ('
         f'SELECT 1 FROM {prefix}grupo_pesquisa_instituicao AS scope_gpi '
         f'JOIN {prefix}instituicao AS scope_inst '
         'ON scope_inst.id = scope_gpi.instituicao_id '
         f'WHERE scope_gpi.grupo_id = {alias}.id '
-        "AND scope_gpi.tipo_relacao = 'sede' "
-        f'AND ({_institution_filter("scope_inst", portable=portable)})'
+        f'AND ({link})'
         ')'
     )
-
-
-def _eligible_group(alias: str, prefix: str = 'public') -> str:
-    return oda_eligible_group_sql(alias, f'{prefix}.')
 
 
 def _eligible_line(alias: str, prefix: str = 'public') -> str:
@@ -75,32 +122,56 @@ def _eligible_line(alias: str, prefix: str = 'public') -> str:
         f'JOIN {prefix}.grupo_pesquisa AS scope_group '
         'ON scope_group.id = scope_line.grupo_id '
         f'WHERE scope_line.id = {alias}.linha_pesquisa_id '
-        f'AND {_eligible_group("scope_group", prefix)}'
+        f'AND {oda_eligible_group_sql("scope_group", prefix)}'
         ')'
     )
 
 
+def _eligible_researcher(researcher_id: str, prefix: str) -> str:
+    return (
+        f'EXISTS (SELECT 1 FROM {prefix}.membro_grupo AS scope_member '
+        f'JOIN {prefix}.grupo_pesquisa AS scope_group '
+        'ON scope_group.id = scope_member.grupo_id '
+        f'WHERE scope_member.pesquisador_id = {researcher_id} '
+        f'AND {oda_eligible_group_sql("scope_group", prefix)})'
+    )
+
+
 def _policy(table_name: str, prefix: str = 'public') -> str | None:
-    group = _eligible_group('scope_group', prefix)
+    group = oda_eligible_group_sql('scope_group', prefix)
     policies = {
-        'instituicao': _institution_filter('_scope'),
-        'grupo_pesquisa': _eligible_group('_scope', prefix),
+        'instituicao': (
+            f'({_institution_filter("_scope")}) OR '
+            f'({_cimatec_regional_filter("_scope")} AND EXISTS ('
+            'SELECT 1 FROM '
+            f'{prefix}.grupo_pesquisa_instituicao AS scope_cimatec_gpi '
+            'WHERE scope_cimatec_gpi.instituicao_id = _scope.id '
+            "AND scope_cimatec_gpi.tipo_relacao = 'sede' "
+            f'AND {_cimatec_unit_filter("scope_cimatec_gpi")}))'
+        ),
+        'grupo_pesquisa': oda_eligible_group_sql('_scope', prefix),
         'grupo_pesquisa_instituicao': (
-            "_scope.tipo_relacao = 'sede' AND "
-            '_scope.instituicao_id IN ('
-            f'SELECT scope_inst.id FROM {prefix}.instituicao AS scope_inst '
-            f'WHERE {_institution_filter("scope_inst")})'
+            f'EXISTS (SELECT 1 FROM {prefix}.instituicao AS scope_inst '
+            'WHERE scope_inst.id = _scope.instituicao_id AND '
+            f'{oda_eligible_institution_link_sql("_scope", "scope_inst")})'
         ),
         'membro_grupo': (
             f'EXISTS (SELECT 1 FROM {prefix}.grupo_pesquisa AS scope_group '
             f'WHERE scope_group.id = _scope.grupo_id AND {group})'
         ),
-        'pesquisador': (
-            f'EXISTS (SELECT 1 FROM {prefix}.membro_grupo AS scope_member '
-            f'JOIN {prefix}.grupo_pesquisa AS scope_group '
-            'ON scope_group.id = scope_member.grupo_id '
-            'WHERE scope_member.pesquisador_id = _scope.id '
-            f'AND {group})'
+        'pesquisador': _eligible_researcher('_scope.id', prefix),
+        # IDs elegíveis locais à consulta; nunca cria objetos no banco ODA.
+        'producao': (
+            '_scope.id IN (WITH scope_work_ids AS MATERIALIZED ('
+            'SELECT scope_author.producao_id '
+            f'FROM {prefix}.producao_pesquisador AS scope_author '
+            'WHERE '
+            f'{_eligible_researcher("scope_author.pesquisador_id", prefix)}'
+            ') SELECT producao_id FROM scope_work_ids)'
+        ),
+        # Coautoria de um trabalho elegível não libera autores externos.
+        'producao_pesquisador': _eligible_researcher(
+            '_scope.pesquisador_id', prefix
         ),
         'linha_pesquisa': (
             f'EXISTS (SELECT 1 FROM {prefix}.grupo_pesquisa AS scope_group '
@@ -118,7 +189,7 @@ def _policy(table_name: str, prefix: str = 'public') -> str | None:
             f'JOIN {prefix}.grupo_pesquisa AS scope_group '
             'ON scope_group.id = scope_line.grupo_id '
             'WHERE scope_map.setor_aplicacao_id = _scope.id '
-            f'AND {_eligible_group("scope_group", prefix)}'
+            f'AND {oda_eligible_group_sql("scope_group", prefix)}'
             ')'
         ),
     }

@@ -5,23 +5,29 @@ datasource:
   id: oda
   name: Grupos de pesquisa (ODA · SIMCC)
   description: >-
-    Grupos de pesquisa cuja instituição sede pertence às 11 instituições do
-    SIMCC, seus pesquisadores, linhas de pesquisa e setores de aplicação.
+    Grupos de pesquisa cuja instituição sede pertence às 12 instituições do
+    SIMCC, seus pesquisadores, produções, linhas de pesquisa e setores de aplicação.
   connection_env: ODA_DATABASE_URL
   schemas: [public]
   instructions: |
-    - O recorte usa o mesmo critério da API ODA: siglas das instituições SIMCC, campi com sigla iniciada em `IFBA -` e FIOCRUZ somente quando o nome contém `Moniz`. Não associe instituições apenas por semelhança de nome.
+    - O recorte usa o mesmo critério da API ODA: siglas das instituições SIMCC, campi com sigla iniciada em `IFBA -` e FIOCRUZ somente quando o nome contém `Moniz`, além de SENAI CIMATEC e seu nome alternativo. SENAI/DR/BA ou o nome regional baiano exige unidade CIMATEC no vínculo de sede; não inclua outras unidades nem use parceria para confirmar sede. Não associe instituições apenas por semelhança de nome.
     - Em SQL use os rótulos físicos dos enums: `sede`, `parceira`, `certificado`, `pesquisador`, `doutorado` etc., conforme os valores do catálogo; não use os nomes maiúsculos do Prisma.
     - Para cruzar grupos de pesquisa do ODA com produções científicas, currículos, programas de pós-graduação ou cards completos no Simcc, use `query_across_sources` juntando `oda.public.pesquisador.lattes_id = simcc.public.researcher.lattes_id`. O recorte SIMCC continua sendo imposto automaticamente nas tabelas ODA.
     - Em consultas apenas na fonte `oda` (`query_data`), apresente os pesquisadores ODA com `show_table`, incluindo nome e Lattes quando disponível (UUIDs ODA não identificam registros do Simcc). Em consultas `oda` + `simcc` via `query_across_sources`, inclua `r.id` (do Simcc) ou `lattes_id` (sem retornar `p.id` do ODA) se for chamar `show_researchers`.
     - Para apresentar listas de grupos de pesquisa do ODA, inclua `gp.id` (ID do grupo na base ODA) na consulta e use sempre a ferramenta `show_research_groups` em vez de `show_table` ou lista em Markdown.
+    - Apresente as produções consultadas diretamente no ODA com `show_table`. Não hidrate UUIDs de produções ODA na fonte Simcc; os identificadores pertencem a bases diferentes.
     - Conte grupos com `COUNT(DISTINCT gp.id)` e pessoas com `COUNT(DISTINCT p.id)`: junções com instituições, membros, linhas ou setores podem repetir registros. A soma de membros de vários grupos não é o total de pessoas distintas.
-    - Esta fonte contém somente grupos cuja relação institucional do tipo SEDE aponta para uma das 11 instituições do SIMCC. A aplicação também impõe esse recorte em cada consulta; não remova nem tente contornar o filtro.
+    - Esta fonte contém somente grupos cuja relação institucional do tipo SEDE aponta para uma das 12 instituições do SIMCC. A aplicação também impõe esse recorte em cada consulta; não remova nem tente contornar o filtro.
     - Use `grupo_pesquisa` para informações do grupo. `grupo_pesquisa_instituicao` retorna somente a instituição sede SIMCC do grupo. Não conte instituições parceiras como sede.
     - Para listar os pesquisadores de um grupo, junte `membro_grupo` a `pesquisador` por `pesquisador_id` e filtre o grupo pelo `dgp_id` ou nome. `membro_grupo.e_lider` indica liderança.
     - Para linhas de pesquisa, junte `linha_pesquisa` pelo `grupo_id`. Para setores de aplicação, junte `linha_pesquisa_setor_aplicacao` a `setor_aplicacao`; os setores são ligados às linhas, não diretamente ao grupo.
     - IDs internos são UUIDs: use-os apenas em junções. `dgp_id` e `lattes_id` são identificadores de origem e podem ser apresentados quando úteis.
     - A área predominante é o texto coletado do DGP; não a trate como uma taxonomia validada.
+    - As produções disponíveis pertencem a pelo menos um pesquisador membro de um grupo SIMCC. Junte `producao_pesquisador` a `producao` e `pesquisador`. A autoria retornada também é limitada a membros SIMCC; coautores externos não são uma lista completa de autores. Conte trabalhos com `COUNT(DISTINCT pr.id)`.
+    - Produção de um membro não é automaticamente produção do grupo. Esta fonte não expõe vínculos confirmados de produção com grupo; descreva a relação como autoria de um pesquisador que integra o grupo, sem inventar atribuição oficial ou vínculo temporal na data da publicação.
+    - Para correlacionar grupos e pesquisadores por tema use `query_data` nesta fonte, não `search_researchers` do Simcc. Priorize linhas (`titulo`, `objetivo`) e participação por `membro_linha_pesquisa`; confirme também o vínculo em `membro_grupo`. Busque depois evidências de autoria em título/resumo de produções dos pesquisadores já selecionados (filtre primeiro por Lattes, individualmente ou por uma lista pequena, antes de ampliar a busca), mostrando qual linha ou trabalho fundamenta cada relação. Coincidência só no nome/repercussão do grupo não prova que todos os membros atuam individualmente no tema.
+    - MATCH_TEXT ignora caixa e acentos, mas cada argumento é um trecho literal e argumentos separados são alternativas (OR). Para temas compostos combine dimensões com AND e variantes com OR na mesma evidência: robótica educacional pode aparecer como robótica na educação ou robótica pedagógica. Use `robotic` e (`educa` ou `pedagog`) no contexto de uma mesma linha (título, objetivo e setor associado) ou no título/resumo de um mesmo trabalho. Não combine robótica de um trabalho com educação de outro para afirmar correspondência. Em resultado vazio, examine variantes e evidências antes de concluir ausência; não afirme equivalência sem suporte textual.
+    - Nas correlações temáticas, consulte também `setor_aplicacao.nome` por `linha_pesquisa_setor_aplicacao` e apresente o setor associado à linha. Para apresentar setores na correlação, selecione primeiro as relações temáticas entre pesquisadores e linhas, como na CTE do exemplo; depois consulte os setores dessas linhas. Para ampliar a busca pelo setor, use a consulta específica de grupos/linhas por setor e confirme os participantes dessas mesmas linhas antes de atribuir atuação individual. Use LEFT JOIN para não excluir linhas sem setor quando título/objetivo já sustentarem o tema. O setor pode complementar o título/objetivo da mesma linha (robótica + setor Educação), mas não combine termos de linhas diferentes. Um setor amplo como Educação, sozinho, não comprova robótica. Setor é contexto de aplicação da linha: não é classificação individual do pesquisador nem atribuição automática à produção.
   examples:
     - question: "Quais grupos SIMCC estão vinculados à UNEB?"
       sql: >-
@@ -32,6 +38,17 @@ datasource:
     - question: "Quais setores de aplicação aparecem nas linhas do grupo de DGP 123456?"
       sql: >-
         SELECT DISTINCT lp.titulo AS linha, sa.nome AS setor FROM public.grupo_pesquisa gp JOIN public.linha_pesquisa lp ON lp.grupo_id = gp.id JOIN public.linha_pesquisa_setor_aplicacao lpsa ON lpsa.linha_pesquisa_id = lp.id JOIN public.setor_aplicacao sa ON sa.id = lpsa.setor_aplicacao_id WHERE gp.dgp_id = '123456' ORDER BY lp.titulo, sa.nome
+
+    - question: "Liste e faça uma correlação entre pesquisadores e grupos de pesquisa sobre Robótica Educacional pelas linhas de pesquisa."
+      sql: >-
+        WITH relacoes_tematicas AS MATERIALIZED (SELECT DISTINCT p.nome AS pesquisador, p.lattes_id, gp.nome AS grupo, gp.dgp_id, lp.titulo AS linha, lp.objetivo, lp.id AS linha_id FROM public.linha_pesquisa lp JOIN public.membro_linha_pesquisa mlp ON mlp.linha_pesquisa_id = lp.id JOIN public.pesquisador p ON p.id = mlp.pesquisador_id JOIN public.grupo_pesquisa gp ON gp.id = lp.grupo_id JOIN public.membro_grupo mg ON mg.grupo_id = gp.id AND mg.pesquisador_id = p.id WHERE (MATCH_TEXT(lp.titulo, 'robotic') OR MATCH_TEXT(lp.objetivo, 'robotic')) AND (MATCH_TEXT(lp.titulo, 'educa', 'pedagog') OR MATCH_TEXT(lp.objetivo, 'educa', 'pedagog'))) SELECT DISTINCT r.pesquisador, r.lattes_id, r.grupo, r.dgp_id, r.linha, r.objetivo, sa.nome AS setor FROM relacoes_tematicas r LEFT JOIN public.linha_pesquisa_setor_aplicacao lpsa ON lpsa.linha_pesquisa_id = r.linha_id LEFT JOIN public.setor_aplicacao sa ON sa.id = lpsa.setor_aplicacao_id ORDER BY r.grupo, r.pesquisador, r.linha, sa.nome
+    - question: "Quais produções sobre Robótica Educacional do pesquisador de Lattes 0000000000000001 aparecem no ODA e a quais grupos ele está vinculado?"
+      sql: >-
+        SELECT DISTINCT p.nome AS pesquisador, p.lattes_id, gp.nome AS grupo, gp.dgp_id, pr.titulo AS producao, pr.ano, pr.doi FROM public.producao pr JOIN public.producao_pesquisador pp ON pp.producao_id = pr.id JOIN public.pesquisador p ON p.id = pp.pesquisador_id JOIN public.membro_grupo mg ON mg.pesquisador_id = p.id JOIN public.grupo_pesquisa gp ON gp.id = mg.grupo_id WHERE p.lattes_id = '0000000000000001' AND (MATCH_TEXT(pr.titulo, 'robotic') OR MATCH_TEXT(pr.resumo, 'robotic')) AND (MATCH_TEXT(pr.titulo, 'educa', 'pedagog') OR MATCH_TEXT(pr.resumo, 'educa', 'pedagog')) ORDER BY gp.nome, p.nome, pr.titulo
+
+    - question: "Quais grupos SIMCC possuem linhas no setor de aplicação Educação?"
+      sql: >-
+        SELECT DISTINCT gp.nome AS grupo, gp.dgp_id, lp.titulo AS linha, sa.nome AS setor FROM public.grupo_pesquisa gp JOIN public.linha_pesquisa lp ON lp.grupo_id = gp.id JOIN public.linha_pesquisa_setor_aplicacao lpsa ON lpsa.linha_pesquisa_id = lp.id JOIN public.setor_aplicacao sa ON sa.id = lpsa.setor_aplicacao_id WHERE MATCH_TEXT(sa.nome, 'educa') ORDER BY gp.nome, lp.titulo, sa.nome
 
 entities:
   - name: grupo_pesquisa
@@ -183,3 +200,66 @@ entities:
       - name: setor_aplicacao_id
         description: Setor de aplicação.
         list_values: never
+
+  - name: producao
+    label: Produções de membros dos grupos SIMCC
+    description: Trabalhos com pelo menos um autor membro SIMCC; não implica atribuição ao grupo. Não expõe todos os coautores externos.
+    synonyms: [produção, publicação, artigo, trabalho acadêmico]
+    columns:
+      - name: id
+        description: Identificador interno da produção, usado em junções e contagens distintas.
+        list_values: never
+      - name: titulo
+        label: Título
+        searchable: true
+        list_values: never
+      - name: resumo
+        label: Resumo
+        searchable: true
+        list_values: never
+      - name: ano
+        label: Ano de publicação
+      - name: tipo
+        label: Tipo de produção
+      - name: doi
+        label: DOI
+        list_values: never
+      - name: url
+        label: Endereço da publicação
+        list_values: never
+      - name: veiculo
+        label: Veículo de publicação
+        searchable: true
+        list_values: never
+      - name: issn
+        label: ISSN
+        list_values: never
+      - name: qualis
+        label: Qualis
+
+  - name: producao_pesquisador
+    label: Autorias de pesquisadores dos grupos SIMCC
+    description: Somente autores membros de grupos SIMCC, sem expor coautores externos.
+    columns:
+      - name: producao_id
+        description: Produção do pesquisador.
+        list_values: never
+      - name: pesquisador_id
+        description: Autor membro de grupo SIMCC.
+        list_values: never
+      - name: ordem_autoria
+        label: Ordem de autoria
+
+relationships:
+  - from: producao_pesquisador.producao_id
+    to: producao.id
+    description: Produção com autoria cadastrada.
+  - from: producao_pesquisador.pesquisador_id
+    to: pesquisador.id
+    description: Autor membro de pelo menos um grupo SIMCC.
+  - from: linha_pesquisa_setor_aplicacao.linha_pesquisa_id
+    to: linha_pesquisa.id
+    description: Linha à qual o setor de aplicação está associado.
+  - from: linha_pesquisa_setor_aplicacao.setor_aplicacao_id
+    to: setor_aplicacao.id
+    description: Setor que contextualiza a aplicação da linha de pesquisa.

@@ -286,7 +286,8 @@ async def test_oda_federated_query_enforces_simcc_scope_and_coverage(
             CREATE TABLE instituicao (id TEXT, sigla TEXT, nome TEXT);
             CREATE TABLE grupo_pesquisa (id TEXT, nome TEXT, situacao TEXT);
             CREATE TABLE grupo_pesquisa_instituicao (
-                grupo_id TEXT, instituicao_id TEXT, tipo_relacao TEXT
+                grupo_id TEXT, instituicao_id TEXT, tipo_relacao TEXT,
+                unidade TEXT
             );
             CREATE TABLE pesquisador (id TEXT, nome TEXT, lattes_id TEXT);
             CREATE TABLE membro_grupo (grupo_id TEXT, pesquisador_id TEXT);
@@ -297,7 +298,8 @@ async def test_oda_federated_query_enforces_simcc_scope_and_coverage(
                 ('g1', 'NPAI', 'certificado'),
                 ('g2', 'Externo', 'certificado'),
                 ('g3', 'Parceiro', 'certificado');
-            INSERT INTO grupo_pesquisa_instituicao VALUES
+            INSERT INTO grupo_pesquisa_instituicao
+                (grupo_id,instituicao_id,tipo_relacao) VALUES
                 ('g1', 'i1', 'sede'),
                 ('g2', 'i2', 'sede'),
                 ('g3', 'i2', 'sede'),
@@ -355,6 +357,7 @@ async def test_oda_federated_query_enforces_simcc_scope_and_coverage(
                         'grupo_id',
                         'instituicao_id',
                         'tipo_relacao',
+                        'unidade',
                     ),
                     make_entity(
                         'oda', 'pesquisador', 'id', 'nome', 'lattes_id'
