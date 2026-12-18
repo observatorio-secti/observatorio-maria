@@ -61,6 +61,8 @@ def answer_texts(blocks: list[dict[str, Any]]) -> list[str]:
                 texts.extend(_cell_texts(block.get('research_groups')))
             case 'graduate_programs':
                 texts.extend(_cell_texts(block.get('graduate_programs')))
+            case 'dataset':
+                texts.extend(_cell_texts(block.get('rows')))
     return texts
 
 

@@ -59,6 +59,7 @@ from observatorio_maria.observability.genai import (
     get_llm_callbacks,
     get_tracer,
 )
+from observatorio_maria.query.datasets import DatasetClient
 from observatorio_maria.query.execution import (
     ResultStore,
     result_from_block,
@@ -73,6 +74,7 @@ from observatorio_maria.query.sanitization import (
     truncate_cell_text,
 )
 from observatorio_maria.query.tool import (
+    DATASET_SOURCE,
     RANKING_SOURCE,
     QueryObserver,
     QueryRunner,
@@ -88,8 +90,14 @@ from observatorio_maria.settings import Settings
 logger = logging.getLogger(__name__)
 
 AUTO_TITLE_MAX_LENGTH = 60
+DATASET_SOURCE_NAME = 'SimCC (construtor de tabelas)'
 
-QUERY_TOOLS = {'query_data', 'query_across_sources', 'search_researchers'}
+QUERY_TOOLS = {
+    'query_data',
+    'query_across_sources',
+    'search_researchers',
+    'build_dataset',
+}
 
 # Nível usado nas respostas do chat. Decisão interna: não é exposta nem
 # configurável por clientes da API.
@@ -293,6 +301,28 @@ def summarize_graduate_programs(
     )
 
 
+def summarize_dataset(block: dict[str, Any]) -> str:
+    """Resume bloco de tabela para exportar, com a spec para edição.
+
+    Não usa identificador h1, h2…: a spec é refeita com build_dataset, não
+    reapresentada com show_table.
+    """
+    title = block.get('title') or 'Tabela para exportar'
+    labels = [
+        c.get('label', c.get('key', ''))
+        for c in block.get('columns') or []
+        if isinstance(c, dict)
+    ]
+    spec = json.dumps(block.get('spec') or {}, ensure_ascii=False)
+    notices = ' '.join(str(n) for n in block.get('notices') or [])
+    summary = (
+        f'[Tabela para exportar (SimCC): {title} | Spec: {spec} | '
+        f'Colunas: {", ".join(filter(None, labels))} | '
+        f'Total de linhas: {block.get("total_rows", 0)}'
+    )
+    return summary + (f' | Avisos: {notices}]' if notices else ']')
+
+
 def blocks_to_text(
     blocks: list[dict[str, Any]],
     max_rows: int = 0,
@@ -314,13 +344,13 @@ def blocks_to_text(
         elif btype == 'productions':
             parts.append(summarize_productions(block, max_rows, next(ids)))
         elif btype == 'research_groups':
-            parts.append(
-                summarize_research_groups(block, max_rows, next(ids))
-            )
+            parts.append(summarize_research_groups(block, max_rows, next(ids)))
         elif btype == 'graduate_programs':
             parts.append(
                 summarize_graduate_programs(block, max_rows, next(ids))
             )
+        elif btype == 'dataset':
+            parts.append(summarize_dataset(block))
         elif btype == 'suggestions':
             continue
         else:
@@ -573,6 +603,14 @@ class ChatService:
             max_cost=self.settings.QUERY_MAX_ESTIMATED_COST,
             max_per_call=self.settings.QUERY_MAX_PER_CALL,
             query_observer=self.query_observer,
+            datasets=(
+                DatasetClient(
+                    self.settings.SIMCC_API_URL,
+                    timeout_seconds=self.settings.QUERY_TIMEOUT_SECONDS,
+                )
+                if self.settings.SIMCC_API_URL
+                else None
+            ),
             federation_limits=FederationLimits(
                 max_rows=self.settings.QUERY_MAX_ROWS,
                 timeout_seconds=self.settings.QUERY_TIMEOUT_SECONDS,
@@ -864,6 +902,11 @@ class ChatService:
                 None,
             )
 
+        if tc_name == 'build_dataset':
+            return await self._execute_build_dataset(
+                tc_args, tc_id, query_runner, span, session_id
+            )
+
         card_tools = {
             'show_researchers': query_runner.show_researchers,
             'show_productions': query_runner.show_productions,
@@ -972,6 +1015,55 @@ class ChatService:
             self.agent_metrics.record_query(outcome=outcome, source=source_id)
 
         return tool_msg, activity
+
+    async def _execute_build_dataset(
+        self,
+        tc_args: dict[str, Any],
+        tc_id: str,
+        query_runner: QueryRunner,
+        span: Any,
+        session_id: str,
+    ) -> tuple[ToolMessage, Activity]:
+        activity = Activity(
+            kind='query',
+            source=DATASET_SOURCE_NAME,
+            description='Montando a tabela para exportar',
+        )
+        with (
+            trace.use_span(span, end_on_exit=False),
+            using_session(session_id),
+        ):
+            tool_span = self.tracer.start_span(
+                'build_dataset', openinference_span_kind='tool'
+            )
+        tool_span.set_attribute(SpanAttributes.TOOL_NAME, 'build_dataset')
+        tool_span.set_input(json.dumps(tc_args, ensure_ascii=False))
+
+        outcome = 'executed'
+        try:
+            res = await query_runner.build_dataset(
+                title=tc_args.get('title') or '',
+                spec=tc_args.get('spec') or {},
+            )
+            if 'error' in res:
+                outcome = 'rejected'
+                tool_span.set_status(Status(StatusCode.ERROR, res['error']))
+            else:
+                tool_span.set_attribute('query.row_count', res['total_rows'])
+            tool_span.set_output(json.dumps(res))
+            content = json.dumps(res)
+        except Exception as exc:  # noqa: BLE001
+            outcome = 'failed'
+            tool_span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+            content = json.dumps({
+                'error': 'Erro inesperado ao montar a tabela.'
+            })
+        finally:
+            tool_span.end()
+            self.agent_metrics.record_query(
+                outcome=outcome, source=DATASET_SOURCE
+            )
+        return ToolMessage(content=content, tool_call_id=tc_id), activity
 
     async def send_message(
         self, conversation: Conversation, content: str

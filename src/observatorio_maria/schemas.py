@@ -403,6 +403,33 @@ class GraduateProgramsBlock(BaseModel):
     origin: BlockOrigin | None = None
 
 
+class DatasetColumn(BaseModel):
+    key: str
+    label: str
+    type: Literal['string', 'integer', 'number', 'list', 'date'] = 'string'
+
+
+class DatasetBlock(BaseModel):
+    type: Literal['dataset'] = 'dataset'
+    title: str
+    source: Literal['simcc'] = 'simcc'
+    spec: dict[str, Any] = Field(
+        description='Spec do construtor de tabelas do SimCC, reaproveitável '
+        'na página "Exportar dados".'
+    )
+    columns: list[DatasetColumn]
+    rows: list[dict[str, Any]] = Field(
+        default_factory=list, description='Até 10 linhas da prévia.'
+    )
+    total_rows: int = Field(
+        description='Total de linhas da tabela completa, não só da prévia.'
+    )
+    notices: list[str] = Field(
+        default_factory=list,
+        description='Avisos do grão e das colunas (deduplicação, coautoria).',
+    )
+
+
 ContentBlock = Annotated[
     TextBlock
     | ChartBlock
@@ -411,6 +438,7 @@ ContentBlock = Annotated[
     | ProductionsBlock
     | ResearchGroupsBlock
     | GraduateProgramsBlock
+    | DatasetBlock
     | SuggestionsBlock,
     Field(discriminator='type'),
 ]
@@ -469,6 +497,7 @@ class ContentDeltaPublic(BaseModel):
         'productions',
         'research_groups',
         'graduate_programs',
+        'dataset',
         'suggestions',
     ] = 'text'
     text: str | None = None

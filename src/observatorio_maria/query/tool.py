@@ -1,5 +1,6 @@
 """Ferramentas LangChain para consulta e apresentação de dados."""
 
+import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -32,6 +33,13 @@ from observatorio_maria.query.cards import (
     hydrate_productions,
     hydrate_research_groups,
     hydrate_researchers,
+)
+from observatorio_maria.query.datasets import (
+    DatasetClient,
+    DatasetServiceError,
+    DatasetSpecRejectedError,
+    check_spec,
+    rejection_text,
 )
 from observatorio_maria.query.errors import QueryValidationError
 from observatorio_maria.query.execution import (
@@ -429,6 +437,21 @@ class ShowResearchersInput(BaseModel):
     )
 
 
+class BuildDatasetInput(BaseModel):
+    title: str = Field(
+        description='Título curto da tabela, em português '
+        '(ex.: "Pesquisadores por programa").'
+    )
+    spec: dict[str, Any] = Field(
+        description=(
+            'Especificação da tabela: grain (o que é cada linha), kind '
+            '(só em production), columns (chaves do catálogo), filters, '
+            'window ({year_start, year_end}) e sort ({key, order}). Use só '
+            'chaves e valores do catálogo de tabelas.'
+        )
+    )
+
+
 class SearchResearchersInput(BaseModel):
     term: str = Field(
         description=(
@@ -653,6 +676,38 @@ def _prepare_card_hydration(
     return result, raw_ids, None
 
 
+DATASET_SOURCE = 'simcc_datasets'
+DATASET_BLOCK_ROWS = 10
+
+
+def dataset_block(
+    title: str, spec: dict[str, Any], preview: dict[str, Any]
+) -> dict[str, Any]:
+    """Bloco `dataset` a partir da prévia do simcc-back."""
+    columns = [
+        {
+            'key': column.get('key', ''),
+            'label': column.get('label') or column.get('key', ''),
+            'type': column.get('type') or 'string',
+        }
+        for column in preview.get('columns') or []
+    ]
+    rows = [
+        {column['key']: row.get(column['key']) for column in columns}
+        for row in (preview.get('rows') or [])[:DATASET_BLOCK_ROWS]
+    ]
+    return {
+        'type': 'dataset',
+        'title': (title or '').strip()[:120] or 'Tabela',
+        'source': 'simcc',
+        'spec': preview.get('spec') or spec,
+        'columns': columns,
+        'rows': rows,
+        'total_rows': int(preview.get('total_rows') or 0),
+        'notices': [str(n) for n in preview.get('notices') or []],
+    }
+
+
 class QueryRunner:
     """Orquestrador das ferramentas durante a geração de uma resposta."""
 
@@ -671,6 +726,7 @@ class QueryRunner:
         query_observer: QueryObserver | None = None,
         federation_limits: FederationLimits | None = None,
         ranker: Ranker | None = None,
+        datasets: DatasetClient | None = None,
     ):
         self.session = session
         self.result_store = result_store
@@ -686,6 +742,7 @@ class QueryRunner:
             max_rows=max_rows, timeout_seconds=timeout_seconds
         )
         self.ranker = ranker or rank_researchers
+        self.datasets = datasets
 
         self.queries_in_current_call: int = 0
         self.total_queries: int = 0
@@ -1520,6 +1577,84 @@ class QueryRunner:
             ),
         )
 
+    async def build_dataset(
+        self, title: str, spec: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Monta a prévia de uma tabela para exportar e cria o bloco."""
+        response = await self._run_build_dataset(title, spec)
+        if self.query_observer:
+            self.query_observer(
+                QueryObservation(
+                    source=DATASET_SOURCE,
+                    sql=json.dumps(spec, ensure_ascii=False, default=str),
+                    row_count=len(response.get('rows', [])),
+                    error=response.get('error'),
+                )
+            )
+        return response
+
+    async def _run_build_dataset(  # noqa: PLR0911
+        self, title: str, spec: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.queries_in_current_call += 1
+        self.total_queries += 1
+
+        def refused(message: str) -> dict[str, Any]:
+            return {'error': message, 'calls_left': self.calls_left}
+
+        if self.queries_in_current_call > self.max_per_call:
+            return refused(
+                'Limite de consultas por chamada excedido '
+                f'(máximo {self.max_per_call}).'
+            )
+        if self.datasets is None:
+            return refused('O construtor de tabelas não está configurado.')
+        if not isinstance(spec, dict):
+            return refused('spec deve ser um objeto.')
+
+        try:
+            catalog = await self.datasets.get_catalog()
+            error = check_spec(spec, catalog)
+            if error:
+                return refused(error)
+            preview = await self.datasets.preview(spec)
+        except DatasetSpecRejectedError as exc:
+            return refused(rejection_text(exc))
+        except DatasetServiceError as exc:
+            return refused(exc.message)
+
+        block = dataset_block(title, spec, preview)
+        self.pending_blocks.append(mask_value(block))
+        shown = self.pending_blocks[-1]
+        sanitized_rows = [
+            [
+                sanitize_untrusted_text(
+                    '; '.join(map(str, row.get(column['key'])))
+                    if isinstance(row.get(column['key']), list)
+                    else row.get(column['key'])
+                )
+                for column in shown['columns']
+            ]
+            for row in shown['rows']
+        ]
+        keys = [column['key'] for column in shown['columns']]
+        return {
+            'status': 'ok',
+            'block_index': len(self.pending_blocks),
+            'columns': keys,
+            'rows': sanitized_rows,
+            'untrusted_data': format_untrusted_data_xml(
+                'SimCC (construtor de tabelas)',
+                'dataset',
+                keys,
+                sanitized_rows,
+                truncated=shown['total_rows'] > len(shown['rows']),
+            ),
+            'total_rows': shown['total_rows'],
+            'notices': shown['notices'],
+            'calls_left': self.calls_left,
+        }
+
     def build_query_tools(
         self, *, across_sources: bool = False
     ) -> list[StructuredTool]:
@@ -1536,7 +1671,21 @@ class QueryRunner:
                 args_schema=QueryAcrossSourcesInput,
             )
         ]
+        dataset_tools = [
+            StructuredTool.from_function(
+                coroutine=self.build_dataset,
+                name='build_dataset',
+                description=(
+                    'Monta uma tabela para exportar no construtor de tabelas '
+                    'do SimCC, com chaves do catálogo de tabelas. Já cria o '
+                    'bloco com a prévia: não chame show_table depois. '
+                    'Devolve o total de linhas, os avisos e o block_index.'
+                ),
+                args_schema=BuildDatasetInput,
+            )
+        ]
         return [
+            *(dataset_tools if self.datasets else []),
             StructuredTool.from_function(
                 coroutine=self.query_data,
                 name='query_data',

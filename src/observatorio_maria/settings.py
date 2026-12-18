@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     QUERY_FEDERATED_THREADS: int = Field(2, ge=1)
     QUERY_FEDERATED_MAX_CONCURRENT: int = Field(2, ge=1)
 
+    # URL base pública do simcc-back (ex.: https://host/simcc/api), usada
+    # pelo construtor de tabelas. Vazio desliga a ferramenta build_dataset.
+    SIMCC_API_URL: str = ''
+
     # Perguntas por conversa; 0 desliga o limite.
     CONVERSATION_MAX_QUESTIONS: int = Field(10, ge=0)
     # Teto de tokens por conversa, opcional; 0 (padrão) desliga.

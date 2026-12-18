@@ -10,8 +10,9 @@ API da **Maria**, agente de IA do Observatório Maria voltado à pesquisa cient�
 |---|---|
 | **Conversas** | Criar, listar (paginado, mais recentes primeiro), detalhar, renomear e excluir (as mensagens vão junto). Título automático a partir da primeira pergunta. |
 | **Chat** | Envio de mensagem com resposta completa ou em **streaming (SSE)**, com o texto chegando enquanto é gerado. O histórico da conversa é enviado como contexto ao modelo. |
-| **Contrato de conteúdo** | Mensagens em **blocos tipados** (`text`, `chart`, `table`, `researchers`, `productions`, `research_groups`, `graduate_programs`), prontos para gráficos, tabelas e cards no frontend. |
+| **Contrato de conteúdo** | Mensagens em **blocos tipados** (`text`, `chart`, `table`, `researchers`, `productions`, `research_groups`, `graduate_programs`, `dataset`), prontos para gráficos, tabelas e cards no frontend. |
 | **Ranking de pesquisadores** | Busca por tema no Simcc ordenada por relevância, com o critério da busca V2 do Simcc, evidências em cada card e a data dos dados. |
+| **Construtor de tabelas** | A ferramenta `build_dataset` monta a especificação de uma tabela (grão, colunas, filtros e janela de anos) com o catálogo e a prévia do simcc-back e a entrega como bloco `dataset`. Só monta a tabela: o download é feito na página "Exportar dados" do SimCC, por administradores. Desligada sem `SIMCC_API_URL`. |
 | **Modelos de IA** | Três níveis internos (`fast`, `medium`, `advanced`), configuráveis por ambiente e independentes de provedor. Não são expostos nem escolhidos pelo cliente. |
 | **Confiabilidade** | Persistência atômica: pergunta e resposta só são gravadas quando a geração termina. Falhas e interrupções não deixam registros parciais. |
 | **Observabilidade** | Traces, métricas e logs via OpenTelemetry. O caminho de cada resposta da IA fica visível no Arize Phoenix. Stack local com Grafana, Tempo, Loki e Prometheus. |
@@ -103,6 +104,7 @@ catalog/            ← introspecção somente leitura → banco de origem (ex.:
 │   │   ├── oda_validation.py         # Enums e busca textual da fonte ODA
 │   │   ├── federation.py · federated_validator.py  # Consultas entre fontes (DuckDB)
 │   │   ├── match_text.py · sanitization.py  # MATCH_TEXT, quarentena e mascaramento
+│   │   ├── datasets.py              # Cliente do construtor de tabelas do simcc-back (catálogo e prévia)
 │   │   ├── cards.py                 # Hidratação dos cards de pesquisadores e produções
 │   │   ├── ranking.py               # Ranking de pesquisadores sobre o índice de busca do Simcc
 │   │   └── tool.py                  # QueryRunner e ferramentas LangChain
@@ -230,6 +232,7 @@ As variáveis são lidas do ambiente e do `.env` pelo `Settings` (pydantic-setti
 | `CONVERSATION_TOKEN_CEILING` | Teto opcional de tokens acumulados por conversa, como trava de custo. `0` desliga | `0` |
 | `HISTORY_MAX_ROWS` | Linhas de cada gráfico e tabela anteriores enviadas ao modelo no histórico. `0` envia só o resumo | `20` |
 | `FOMENTO_DATABASE_URL` | URL do banco do fomento, com driver assíncrono (`postgresql+psycopg://…`). O nome da variável é definido por fonte no catálogo | — |
+| `SIMCC_API_URL` | URL base pública do simcc-back (ex.: `https://host/simcc/api`), usada pelo construtor de tabelas (`/v2/datasets`, sem autenticação). Vazio desliga a ferramenta `build_dataset` | — |
 | `SIMCC_DATABASE_URL` | URL do banco de leitura do Simcc (`postgresql+psycopg://…/simcc`), usada pela fonte `simcc` | — |
 | `ODA_DATABASE_URL` | URL somente leitura do PostgreSQL do ODA (`postgresql+psycopg://oda_leitura:…@postgres:5432/oda_db`) | — |
 | `ODA_NETWORK` | Rede Docker externa compartilhada com o PostgreSQL do ODA | `maria_IA` |
@@ -279,7 +282,7 @@ O corpo de envio aceita **somente** `content` (1 a 10.000 caracteres). Campos ex
 ]
 ```
 
-Hoje a Maria produz blocos `text`, `chart`, `table`, `researchers`, `productions`, `research_groups` e `graduate_programs` a partir de consultas a fontes de dados ativas do catálogo.
+Hoje a Maria produz blocos `text`, `chart`, `table`, `researchers`, `productions`, `research_groups`, `graduate_programs` e `dataset` a partir de consultas a fontes de dados ativas do catálogo.
 
 O bloco `text` vem primeiro e explica as visualizações: o que mostram, o principal destaque e as ressalvas. Depois de pedir gráficos, tabelas ou cards estruturados, o modelo é chamado mais uma vez, sem ferramentas, para escrever essa explicação, e a última chamada do orçamento também é sem ferramentas. Uma resposta só com visualizações ou cards é aceita como exceção, quando o modelo não devolve texto.
 
@@ -289,6 +292,24 @@ Além de gráficos (`ChartBlock`) e tabelas (`TableBlock`) — reservados para r
 - `show_productions`: gera um bloco `productions` a partir de `id` ou `canonical_id` com fallback mínimo (`id`, `type`, `title`, `type_label`, `year`). Aceita os **12 tipos** da `simcc-v2`: `article`, `book`, `book_chapter`, `patent`, `software`, `event`, `research_project`, `brand`, `guidance`, `report`, `magazine_text` e `event_work`. Os campos `authors` e `details` permanecem opcionais apenas para leitura de histórico antigo.
 - `show_research_groups`: gera um bloco `research_groups` com grupos de pesquisa do ODA (sempre dentro do recorte institucional SIMCC) a partir de `gp.id` (ID ODA) ou `dgp_id`, entregando o contrato enxuto (`id`, `name`, `institution_label`).
 - `show_graduate_programs`: gera um bloco `graduate_programs` com programas de pós-graduação do Simcc a partir de `graduate_program_id` (ou `id`/`code`), entregando o contrato enxuto (`id`, `name`, `acronym`, `institution_label`).
+- `build_dataset`: monta uma tabela para exportar (`title` e `spec`) com o catálogo e a prévia do construtor de tabelas do simcc-back (`GET /v2/datasets/catalog` e `POST /v2/datasets/preview`, públicos). Só existe com `SIMCC_API_URL` e conta no limite de consultas por chamada. Chaves de colunas fora do catálogo para o grão são recusadas com a lista das válidas, e a recusa 422 do simcc-back (`invalid_column`, `invalid_filter`) volta ao modelo com a mensagem e os detalhes. O catálogo fica em cache por 10 minutos. A Maria não gera arquivo: o download é feito na página "Exportar dados" do SimCC, por administradores.
+
+Bloco `dataset`, com a `spec` pronta para a página de exportação, até 10 linhas da prévia e `total_rows` com o total da tabela. As células de lista vêm como listas de texto, e `columns[].type` é `string`, `integer`, `number`, `list` ou `date`:
+
+```json
+{"type": "dataset", "title": "Programas com artigos A1 e A2", "source": "simcc",
+ "spec": {"grain": "graduate_program", "columns": ["name", "institution", "articles_a1"],
+          "filters": {"collection": ["simcc"]}, "window": {"year_start": 2021, "year_end": 2024},
+          "sort": {"key": "articles_a1", "order": "desc"}},
+ "columns": [{"key": "name", "label": "Nome", "type": "string"},
+             {"key": "institution", "label": "Instituição (sede)", "type": "string"},
+             {"key": "articles_a1", "label": "Artigos A1", "type": "integer"}],
+ "rows": [{"name": "Saúde Coletiva", "institution": "UFBA", "articles_a1": 84}],
+ "total_rows": 62,
+ "notices": ["Cada produção conta uma vez por linha. Somar linhas repete produções em coautoria."]}
+```
+
+No histórico enviado ao modelo, um bloco `dataset` anterior aparece com a `spec` (JSON), as colunas, o total e os avisos, para pedidos como "agora adicione patentes" editarem a spec anterior. Ele não recebe identificador `h1`, `h2`…: não é reapresentado com `show_table`. As linhas mostradas ao modelo na resposta da ferramenta vão em `<untrusted_database_data>`, mascaradas.
 
 Num bloco `researchers` vindo de `search_researchers`, `total` é o número de pesquisadores encontrados (os cards são os mais relevantes, até 20) e `truncated` é falso. Os campos novos são opcionais, e blocos gravados sem eles continuam válidos:
 
@@ -497,6 +518,7 @@ A Maria implementa múltiplas camadas de proteção para salvaguardar dados de c
    - **Mascaramento leve de PII:** Padrões identificáveis de CPF e endereços de e-mail são mascarados preventivamente (`[CPF MASCARADO]`, `[E-MAIL MASCARADO]`) pelo `QueryRunner` antes de irem ao contexto do modelo e ao criar gráficos e tabelas, inclusive dentro de listas e objetos. O delta SSE, o banco da Maria, a API, a demo e o CSV recebem a versão mascarada. Os bancos de dados de origem permanecem intactos.
    - **Limites do mascaramento:** Mensagens gravadas antes dessa regra não são reescritas nem mascaradas na leitura, embora os valores delas cheguem mascarados ao modelo e em novos gráficos e tabelas. CPF sem pontuação e sem o prefixo "CPF", ou guardado como número, não é reconhecido; identificadores assim devem usar acesso `aggregate`.
    - **Colunas com acesso agregado:** Colunas sensíveis (como CEPs e identificadores) podem ser configuradas no catálogo com acesso estrito a agregações (`aggregate`), impedindo a leitura direta de valores individuais.
+   - **Construtor de tabelas:** `build_dataset` só chama os endpoints públicos do simcc-back, sem credenciais. A URL vem do ambiente (`SIMCC_API_URL`), não é gravada no banco e não aparece nas mensagens de erro. A Maria não gera arquivos.
    - **Ocultação em telemetria:** Parâmetros `OPENINFERENCE_HIDE_INPUTS` e `OPENINFERENCE_HIDE_OUTPUTS` permitem omitir textos em traces de observabilidade.
 
 3. **Limites de Recursos e Proteção contra DoS:**
@@ -576,7 +598,7 @@ O Phoenix recebe só os spans de IA: o Collector filtra o resto e trata `maria.c
 Acesse `/demo/` com a API rodando. A página consome os endpoints reais:
 
 - **Chat:** digite e envie logo ao abrir (a conversa é criada automaticamente) ou clique numa sugestão: a tela vazia mostra 4 perguntas sorteadas a cada acesso, entre as 15 de `SUGGESTED_QUESTIONS` em `demo/app.js`. A resposta aparece enquanto é gerada, renderizada em Markdown, com textos, gráficos e tabelas na ordem em que chegam. Durante a geração, o botão Enviar vira Parar: a resposta é descartada, nada é gravado e a pergunta fica no campo. Em erro temporário, o banner oferece "Tentar novamente". A última resposta mostra as perguntas de continuação como botões, e clicar envia a pergunta. Cada resposta tem o botão Copiar (texto em Markdown), e os blocos têm "Baixar PNG" e "Baixar CSV". O CSV sai pronto para o Excel em pt-BR, com fórmulas neutralizadas e título, aviso de corte e origem nas últimas linhas. Também dá para renomear e excluir conversas, e o título é gerado automaticamente.
-- **Contrato de blocos:** uma resposta de exemplo com `text`, `chart` (Chart.js), `table` e os cards enxutos de fallback (`researchers`, `productions`, `research_groups`, `graduate_programs`), mais um tipo desconhecido ignorado, ao lado do JSON. O eixo Y dos gráficos mostra o rótulo e a unidade de uma série só, ou a unidade comum a todas. Blocos com `truncated` mostram um aviso com as linhas exibidas, e blocos com `origin` mostram um rodapé com fonte, descrição, data e cobertura.
+- **Contrato de blocos:** uma resposta de exemplo com `text`, `chart` (Chart.js), `table` e os cards enxutos de fallback (`researchers`, `productions`, `research_groups`, `graduate_programs`) e `dataset` (título, total, prévia curta e avisos), mais um tipo desconhecido ignorado, ao lado do JSON. O eixo Y dos gráficos mostra o rótulo e a unidade de uma série só, ou a unidade comum a todas. Blocos com `truncated` mostram um aviso com as linhas exibidas, e blocos com `origin` mostram um rodapé com fonte, descrição, data e cobertura.
 - **Catálogo de dados:** cada fonte tem a própria aba, com cor e cabeçalho com o estado do schema, as entidades em uso, "Verificar agora" e "Sincronizar schema", além de um quadro com as mudanças detectadas. A lista mostra só as entidades em uso, com "Mostrar ocultas", e a busca alcança também as ocultas. Na entidade, "Usar nas respostas" liga visível e consultável; "Opções avançadas" guarda consultável, sinônimos e conceito. As colunas mostram nome, tipo, visível e descrição, e "Opções" abre acesso, pesquisável, valores no contexto e o significado de cada valor, destacando os sem descrição e os obsoletos. O que foge do padrão aparece como selo. A subaba **Fonte** concentra instruções, conexão, fonte ativa, sincronização automática e "Baixar YAML"; **Relacionamentos** e **O que a Maria enxerga** continuam por fonte. A aba **Entre fontes** reúne conceitos, ligações e a prévia da seção de conceitos. O que está desligado traz um aviso com o botão que resolve: fonte inativa, sincronização automática, entidade oculta ou só contexto, ligação sem efeito e consultas entre fontes indisponíveis.
 
 A página usa um tema claro fixo, sem emojis. Para desligar a demo, use `DEMO_ENABLED=false`. Ela carrega Chart.js, marked e DOMPurify de CDN.
