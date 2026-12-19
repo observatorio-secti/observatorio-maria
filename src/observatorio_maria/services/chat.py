@@ -320,7 +320,9 @@ def summarize_dataset(block: dict[str, Any]) -> str:
         f'Colunas: {", ".join(filter(None, labels))} | '
         f'Total de linhas: {block.get("total_rows", 0)}'
     )
-    return summary + (f' | Avisos: {notices}]' if notices else ']')
+    summary += f' | Avisos: {notices}]' if notices else ']'
+    # Spec, rótulos e avisos vêm do simcc-back: sanitizar antes do histórico.
+    return sanitize_untrusted_text(summary)
 
 
 def blocks_to_text(

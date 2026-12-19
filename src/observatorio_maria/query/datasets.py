@@ -11,6 +11,8 @@ from typing import Any
 
 import httpx
 
+from observatorio_maria.query.sanitization import sanitize_untrusted_text
+
 CATALOG_TTL_SECONDS = 600.0
 CATALOG_PATH = '/v2/datasets/catalog'
 PREVIEW_PATH = '/v2/datasets/preview'
@@ -19,8 +21,11 @@ PREVIEW_PATH = '/v2/datasets/preview'
 _catalog_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
-def clear_catalog_cache() -> None:
-    _catalog_cache.clear()
+def clear_catalog_cache(base_url: str | None = None) -> None:
+    if base_url is None:
+        _catalog_cache.clear()
+    else:
+        _catalog_cache.pop(base_url, None)
 
 
 class DatasetServiceError(Exception):
@@ -110,11 +115,11 @@ class DatasetClient:
             ) from None
         return _unwrap(response)
 
-    async def get_catalog(self) -> dict[str, Any]:
+    async def get_catalog(self, *, refresh: bool = False) -> dict[str, Any]:
         """Catálogo de grãos, colunas e filtros, em cache por TTL."""
         cached = _catalog_cache.get(self.base_url)
         now = time.monotonic()
-        if cached and now - cached[0] < self.ttl_seconds:
+        if not refresh and cached and now - cached[0] < self.ttl_seconds:
             return cached[1]
         catalog = await self._request('GET', CATALOG_PATH)
         _catalog_cache[self.base_url] = (now, catalog)
@@ -122,17 +127,46 @@ class DatasetClient:
 
     async def preview(self, spec: dict[str, Any]) -> dict[str, Any]:
         """Prévia da tabela: colunas, até 50 linhas, total e avisos."""
-        return await self._request('POST', PREVIEW_PATH, spec)
+        try:
+            data = await self._request('POST', PREVIEW_PATH, spec)
+        except DatasetSpecRejectedError:
+            # Catálogo em cache pode estar defasado em relação ao back.
+            clear_catalog_cache(self.base_url)
+            raise
+        if not _valid_preview(data):
+            raise DatasetServiceError(
+                'O serviço de tabelas do SimCC devolveu uma resposta inválida.'
+            )
+        return data
+
+
+def _valid_preview(data: dict[str, Any]) -> bool:
+    columns = data.get('columns') or []
+    rows = data.get('rows') or []
+    total = data.get('total_rows') or 0
+    return (
+        isinstance(columns, list)
+        and all(
+            isinstance(c, dict) and isinstance(c.get('key'), str)
+            for c in columns
+        )
+        and isinstance(rows, list)
+        and all(isinstance(r, dict) for r in rows)
+        and isinstance(total, int)
+        and isinstance(data.get('notices') or [], list)
+    )
 
 
 def rejection_text(error: DatasetSpecRejectedError) -> str:
-    """Motivo da recusa com os detalhes, para o modelo corrigir a spec."""
-    if not error.details:
-        return error.message
-    return (
-        f'{error.message} Detalhes: '
-        f'{json.dumps(error.details, ensure_ascii=False)}'
-    )
+    """Motivo da recusa com os detalhes, para o modelo corrigir a spec.
+
+    O texto vem do simcc-back: passa pela sanitização antes do modelo.
+    """
+    text = error.message
+    if error.details:
+        details = json.dumps(error.details, ensure_ascii=False)[:2000]
+        text = f'{text} Detalhes: {details}'
+    return sanitize_untrusted_text(text)
 
 
 def valid_columns(
@@ -158,14 +192,20 @@ def check_spec(  # noqa: PLR0911
 
     O resto da spec (filtros, janela, ordem) é validado pelo simcc-back.
     """
-    grains = {g.get('key'): g for g in catalog.get('grains', [])}
+    grains = {
+        g['key']: g
+        for g in catalog.get('grains', [])
+        if isinstance(g, dict) and isinstance(g.get('key'), str)
+    }
     grain = spec.get('grain')
-    if grain not in grains:
+    if not isinstance(grain, str) or grain not in grains:
         return (
             f"Grão '{grain}' inválido. Grãos disponíveis: "
             f'{", ".join(str(key) for key in grains)}.'
         )
     kind = spec.get('kind')
+    if kind is not None and not isinstance(kind, str):
+        return 'kind deve ser um texto.'
     kinds = grains[grain].get('kinds') or []
     if grain == 'production' and kind not in kinds:
         return (
@@ -177,8 +217,11 @@ def check_spec(  # noqa: PLR0911
     columns = spec.get('columns')
     available = valid_columns(catalog, grain, kind)
     scope = f'{grain} ({kind})' if kind else grain
-    listing = '; '.join(
-        f'{column["key"]} ({column.get("label", "")})' for column in available
+    listing = sanitize_untrusted_text(
+        '; '.join(
+            f'{column.get("key")} ({column.get("label", "")})'
+            for column in available
+        )
     )
     if (
         not isinstance(columns, list)
@@ -189,7 +232,9 @@ def check_spec(  # noqa: PLR0911
             'columns deve ser uma lista não vazia de chaves do catálogo. '
             f'Colunas válidas para o grão {scope}: {listing}.'
         )
-    keys = {column['key'] for column in available}
+    if len(set(columns)) != len(columns):
+        return 'columns não pode repetir chaves.'
+    keys = {column.get('key') for column in available}
     unknown = [key for key in columns if key not in keys]
     if unknown:
         return (

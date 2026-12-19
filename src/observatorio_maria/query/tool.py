@@ -1144,9 +1144,12 @@ class QueryRunner:
     def _show_oda_table(self, result: QueryResult, title, id_column=None):
         public_ids = {'lattes_id', 'dgp_id'}
         columns = [
-            c for c in result.columns
-            if c.lower() in public_ids or (
-                c.lower() != 'id' and not c.lower().endswith('_id')
+            c
+            for c in result.columns
+            if c.lower() in public_ids
+            or (
+                c.lower() != 'id'
+                and not c.lower().endswith('_id')
                 and (id_column is None or c.lower() != id_column.lower())
             )
         ]
@@ -1616,6 +1619,10 @@ class QueryRunner:
             catalog = await self.datasets.get_catalog()
             error = check_spec(spec, catalog)
             if error:
+                # O catálogo em cache pode ser anterior a uma coluna nova.
+                catalog = await self.datasets.get_catalog(refresh=True)
+                error = check_spec(spec, catalog)
+            if error:
                 return refused(error)
             preview = await self.datasets.preview(spec)
         except DatasetSpecRejectedError as exc:
@@ -1651,7 +1658,7 @@ class QueryRunner:
                 truncated=shown['total_rows'] > len(shown['rows']),
             ),
             'total_rows': shown['total_rows'],
-            'notices': shown['notices'],
+            'notices': sanitize_untrusted_text(shown['notices']),
             'calls_left': self.calls_left,
         }
 

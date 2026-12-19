@@ -23,7 +23,7 @@ A ferramenta `build_dataset` SHALL ser oferecida ao modelo somente quando `SIMCC
 - **THEN** a ferramenta recusa e lista só as colunas desse tipo
 
 ### Requirement: Prévia da tabela e bloco dataset
-Com a spec válida, `build_dataset` SHALL pedir a prévia ao simcc-back e criar um bloco `dataset` com a spec, as colunas, até 10 linhas, o total e os avisos. As linhas mostradas ao modelo MUST ir em `<untrusted_database_data>`, mascaradas.
+Com a spec válida, `build_dataset` SHALL pedir a prévia ao simcc-back e criar um bloco `dataset` com a spec, as colunas, até 10 linhas, o total e os avisos. As linhas mostradas ao modelo MUST ir em `<untrusted_database_data>`, mascaradas. Avisos, mensagens de recusa e rótulos vindos do simcc-back MUST passar pela mesma sanitização (máscara, escape das tags de quarentena e truncamento), inclusive no resumo do histórico.
 
 #### Scenario: Prévia com sucesso
 - **WHEN** o simcc-back devolve a prévia

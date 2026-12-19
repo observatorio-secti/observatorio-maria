@@ -16,7 +16,7 @@
 - [Risco] O modelo inventar colunas → Mitigação: validação pelo catálogo e prompt "não invente colunas".
 - [Risco] Soma de linhas de grãos coletivos repetir produções → Mitigação: os avisos do catálogo vão no bloco, e o prompt manda repeti-los.
 - [Risco] Dados de pesquisadores no contexto do modelo → Mitigação: quarentena, mascaramento de CPF e e-mail e só 10 linhas.
-- [Risco] Cache do catálogo desatualizado por até 10 minutos → Mitigação: o 422 do back volta ao modelo com os detalhes.
+- [Risco] Cache do catálogo desatualizado por até 10 minutos → Mitigação: recusa local relê o catálogo uma vez; um 422 do back invalida o cache e volta ao modelo com os detalhes.
 - [Risco] Endpoints sem autenticação → Mitigação: são públicos no simcc-back; a Maria não envia credenciais.
 
 ## Migration Plan
