@@ -29,9 +29,16 @@ from observatorio_maria.query.federation import (
 
 
 def extension_installed():
-    connection = duckdb.connect(':memory:')
+    connection = duckdb.connect(
+        ':memory:',
+        config={
+            'autoinstall_known_extensions': 'false',
+            'autoload_known_extensions': 'false',
+        },
+    )
     try:
         connection.execute('LOAD sqlite')
+        connection.execute('LOAD postgres')
     except duckdb.Error:
         return False
     finally:
@@ -41,7 +48,10 @@ def extension_installed():
 
 integration = pytest.mark.skipif(
     not extension_installed(),
-    reason='Extensão sqlite do DuckDB ausente: rode task duckdb-extensions',
+    reason=(
+        'Extensões sqlite/postgres do DuckDB ausentes: '
+        'rode task duckdb-extensions'
+    ),
 )
 
 

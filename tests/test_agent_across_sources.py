@@ -28,7 +28,13 @@ from tests.conftest import ScriptedToolChatModel
 
 
 def extension_installed():
-    connection = duckdb.connect(':memory:')
+    connection = duckdb.connect(
+        ':memory:',
+        config={
+            'autoinstall_known_extensions': 'false',
+            'autoload_known_extensions': 'false',
+        },
+    )
     try:
         connection.execute('LOAD sqlite')
     except duckdb.Error:

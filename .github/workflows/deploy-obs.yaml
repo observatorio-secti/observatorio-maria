@@ -31,6 +31,9 @@ jobs:
       - name: Instalar Dependências
         run: poetry install --no-interaction
 
+      - name: Instalar Extensões do DuckDB
+        run: poetry run task duckdb-extensions
+
       - name: Rodar Testes
         run: poetry run task test
 
