@@ -454,6 +454,43 @@ const blockRenderers = {
     return node;
   },
 
+  dataset(block) {
+    const node = el('div', { class: 'block block-dataset' });
+    node.append(el('h4', {}, block.title));
+    const total = (block.total_rows || 0).toLocaleString('pt-BR');
+    const shown = (block.rows || []).length;
+    node.append(
+      el(
+        'p',
+        { class: 'block-notice' },
+        `${total} ${block.total_rows === 1 ? 'linha' : 'linhas'} no total; prévia com ${shown}. O download é feito na página “Exportar dados” do SimCC, por administradores.`
+      )
+    );
+    const table = el('table');
+    const head = el('tr');
+    block.columns.forEach((col) => head.append(el('th', {}, col.label)));
+    const thead = el('thead');
+    thead.append(head);
+    table.append(thead);
+    const body = el('tbody');
+    (block.rows || []).forEach((row) => {
+      const tr = el('tr');
+      block.columns.forEach((col) => {
+        const value = row[col.key];
+        let text = value ?? '—';
+        if (Array.isArray(value)) text = value.join('; ');
+        else if (typeof value === 'number') text = value.toLocaleString('pt-BR');
+        const numeric = col.type === 'integer' || col.type === 'number';
+        tr.append(el('td', numeric ? { class: 'num' } : {}, text));
+      });
+      body.append(tr);
+    });
+    table.append(body);
+    node.append(table);
+    (block.notices || []).forEach((notice) => node.append(el('p', { class: 'block-notice' }, notice)));
+    return node;
+  },
+
   researchers(block) {
     const node = el('div', { class: 'block block-researchers' });
     node.append(el('h4', {}, block.title || 'Pesquisadores'));
@@ -1426,6 +1463,30 @@ const SAMPLE_CONTENT = [
       description: 'Programas de pós-graduação da UFBA',
       queried_at: '2026-11-06T10:00:00Z',
     }
+  },
+  {
+    type: 'dataset',
+    title: 'Programas de pós-graduação com artigos A1 e A2 (exemplo)',
+    source: 'simcc',
+    spec: {
+      grain: 'graduate_program',
+      columns: ['name', 'institution', 'articles_a1', 'articles_a2'],
+      filters: { collection: ['simcc'] },
+      window: { year_start: 2021, year_end: 2024 },
+      sort: { key: 'articles_a1', order: 'desc' },
+    },
+    columns: [
+      { key: 'name', label: 'Nome', type: 'string' },
+      { key: 'institution', label: 'Instituição (sede)', type: 'string' },
+      { key: 'articles_a1', label: 'Artigos A1', type: 'integer' },
+      { key: 'articles_a2', label: 'Artigos A2', type: 'integer' },
+    ],
+    rows: [
+      { name: 'Saúde Coletiva', institution: 'UFBA', articles_a1: 84, articles_a2: 120 },
+      { name: 'Ciência de Alimentos', institution: 'UFBA', articles_a1: 51, articles_a2: 73 },
+    ],
+    total_rows: 62,
+    notices: ['Cada produção conta uma vez por linha. Somar linhas repete produções em coautoria entre programas.'],
   },
   { type: 'map', region: 'BA', note: 'Tipo futuro: clientes atuais ignoram com segurança.' },
 ];
